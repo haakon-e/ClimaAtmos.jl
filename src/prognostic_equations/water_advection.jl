@@ -53,9 +53,6 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
     (; ᶜu, ᶜT) = p.precomputed
     thp = CAP.thermodynamics_params(params)
 
-    ᶜJ = Fields.local_geometry_field(Y.c).J
-    ᶠJ = Fields.local_geometry_field(Y.f).J
-
     microphysics_tracers = (
         (@name(ρq_lcl), @name(ᶜwₗ)),
         (@name(ρq_icl), @name(ᶜwᵢ)),
@@ -67,10 +64,9 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
         (name == @name(ρq_icl) || name == @name(ρq_sno)) ? TD.internal_energy_ice :
         nothing
 
-    ᶠρ = p.scratch.ᶠtemp_scalar
+    ᶠρ = ᶠface_density(Y.c.ρ)
     ᶜq = p.scratch.ᶜtemp_scalar
     vtt = p.scratch.ᶜtemp_scalar_2
-    @. ᶠρ = ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ
     MatrixFields.unrolled_foreach(microphysics_tracers) do (ρq_name, w_name)
         MatrixFields.has_field(Y.c, ρq_name) || return
 
@@ -146,9 +142,10 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
             @. p.scratch.ᶜtemp_scalar_3 =
                 e_int_func(thp, ᶜTʲs.:(1)) + $(Kin(ᶜwʲ, ᶜuʲ)) -
                 p.scratch.ᶜtemp_scalar_2
+            ᶠρʲ = ᶠface_density(ᶜρʲs.:(1))
             @. Yₜ.c.ρe_tot -=
                 ᶜprecipdivᵥ(
-                    ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ * ᶠright_bias(
+                    ᶠρʲ * ᶠright_bias(
                         Geometry.WVector(-(ᶜwʲ)) *
                         draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)) * ᶜqʲ *
                         p.scratch.ᶜtemp_scalar_3,
@@ -164,9 +161,10 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
                 e_int_func(thp, ᶜT⁰) + $(Kin(ᶜw, ᶜu⁰)) -
                 p.scratch.ᶜtemp_scalar_2
             ᶜwaq⁰ = @. lazy((ᶜρq * ᶜw - Y.c.sgsʲs.:(1).ρa * ᶜqʲ * ᶜwʲ) / ᶜρ⁰)
+            ᶠρ⁰ = ᶠface_density(ᶜρ⁰)
             @. Yₜ.c.ρe_tot -=
                 ᶜprecipdivᵥ(
-                    ᶠinterp(ᶜρ⁰ * ᶜJ) / ᶠJ * ᶠright_bias(
+                    ᶠρ⁰ * ᶠright_bias(
                         Geometry.WVector(-(ᶜwaq⁰)) *
                         p.scratch.ᶜtemp_scalar_3,
                     ),
