@@ -13,10 +13,14 @@ function get_microphysics_model(parsed_args, params = nothing)
         n_substeps_quad = parsed_args["microphysics_n_substeps_quadrature"]
         NonEquilibriumMicrophysics1M(; n_substeps, n_substeps_quad)
     elseif model_name == "2M"
-        NonEquilibriumMicrophysics2M()
+        n_substeps = parsed_args["microphysics_n_substeps"]
+        NonEquilibriumMicrophysics2M(; n_substeps)
+    elseif model_name == "2MP3"
+        n_substeps = parsed_args["microphysics_n_substeps"]
+        NonEquilibriumMicrophysics2MP3(; n_substeps)
     else
         error(
-            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
+            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", "2M", or "2MP3".""",
         )
     end
 end
@@ -727,6 +731,7 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
         cloud_model,
         microphysics_tendency_timestepping = implicit_microphysics ? Implicit() :
                                              Explicit(),
+        microphysics_substep_callback = pa["microphysics_substep_callback"],
         tracer_nonnegativity_method = get_tracer_nonnegativity_method(pa),
         sgs_quadrature,
         terminal_velocity_mode,

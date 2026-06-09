@@ -18,16 +18,29 @@ struct NonEquilibriumMicrophysics1M <: AbstractMicrophysicsModel
         return new(n_substeps, n_substeps_quad)
     end
 end
-struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
+struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel
+    n_substeps::Int  # number of microphysics substeps
+    function NonEquilibriumMicrophysics2M(; n_substeps = 1)
+        return new(n_substeps)
+    end
+end
+struct NonEquilibriumMicrophysics2MP3 <: AbstractMicrophysicsModel
+    n_substeps::Int  # number of microphysics substeps
+    function NonEquilibriumMicrophysics2MP3(; n_substeps = 1)
+        return new(n_substeps)
+    end
+end
 
 const NonEquilibriumMicrophysics = Union{
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
+    NonEquilibriumMicrophysics2MP3,
 }
 const MoistMicrophysics = Union{
     EquilibriumMicrophysics0M,
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
+    NonEquilibriumMicrophysics2MP3,
 }
 
 """
@@ -56,7 +69,7 @@ Create a microphysics tracer nonnegativity constraint.
 
 Depending on the microphysics model, the constrained tracers include:
 
-  - `ρq_lcl`, `ρq_rai`, `ρq_icl` (1M only), `ρq_sno` (1M only), `ρq_ice` (2M only)
+  - `ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno`,
   - If `include_qtot` is true, `q_tot` is also among the constrained tracers.
 
 # Arguments:
@@ -889,6 +902,11 @@ Groups moisture and microphysics-related models and types.
     microphysics_model::MM = DryModel()
     cloud_model::CM = QuadratureCloud()
     microphysics_tendency_timestepping::MTTS = nothing
+    # Fill the 2M microphysics tendency cache once per step (in a callback)
+    # instead of once per RK stage, so the IMEX loop sees a constant
+    # (substep-averaged) explicit forcing. Bool is concrete, so no new type
+    # parameter is needed.
+    microphysics_substep_callback::Bool = false
     tracer_nonnegativity_method::TNM = nothing
     sgs_quadrature::SQ = nothing
     terminal_velocity_mode::TVM = DiagnosticTerminalVelocity()
@@ -1125,7 +1143,7 @@ The default AtmosModel provides:
 
 ## AtmosWater
 
-  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M()
+  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M(), NonEquilibriumMicrophysics2MP3()
   - `cloud_model`: GridScaleCloud(), QuadratureCloud()
   - `microphysics_tendency_timestepping`: Explicit(), Implicit()
   - `sgs_quadrature`: nothing or SGSQuadrature (subgrid-scale quadrature for microphysics tendencies)
