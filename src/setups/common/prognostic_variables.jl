@@ -59,15 +59,10 @@ end
 
 moisture_variables(ρ, physical_state, ::DryModel) = (;)
 moisture_variables(ρ, ps, ::EquilibriumMicrophysics0M) = (; ρq_tot = ρ * ps.q_tot)
-moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics1M) = (;
+moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics) = (;
     ρq_tot = ρ * physical_state.q_tot,
     ρq_lcl = ρ * physical_state.q_liq,
     ρq_icl = ρ * physical_state.q_ice,
-)
-moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2M) = (;
-    ρq_tot = ρ * physical_state.q_tot,
-    ρq_lcl = ρ * physical_state.q_liq,
-    ρq_ice = ρ * physical_state.q_ice,
 )
 
 # ============================================================================
@@ -80,14 +75,21 @@ precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics1M) = (;
     ρq_rai = ρ * physical_state.q_rai,
     ρq_sno = ρ * physical_state.q_sno,
 )
-function precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2M)
+precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2M) = (;
+    ρn_lcl = ρ * physical_state.n_liq,
+    ρn_rai = ρ * physical_state.n_rai,
+    ρq_rai = ρ * physical_state.q_rai,
+    ρq_sno = ρ * physical_state.q_sno,
+)
+function precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2MP3)
     warm_state = (;
         ρn_lcl = ρ * physical_state.n_liq,
         ρn_rai = ρ * physical_state.n_rai,
         ρq_rai = ρ * physical_state.q_rai,
+        ρq_sno = ρ * physical_state.q_sno,
     )
     cold_state = (;
-        ρq_ice = ρ * physical_state.q_ice,
+        ρq_icl = ρ * physical_state.q_ice,
         ρn_ice = ρ * physical_state.n_ice,
         ρq_rim = ρ * physical_state.q_rim,
         ρb_rim = ρ * physical_state.b_rim,
@@ -159,7 +161,8 @@ function turbconv_center_variables(
     microphysics_model::NonEquilibriumMicrophysics,
     chemistry_model,
 )
-    (; T, q_tot, q_liq, q_ice, q_rai, q_sno, n_liq, n_rai, tke, draft_area) = physical_state
+    (; T, q_tot, q_liq, q_ice, q_rai, q_sno, n_liq, n_rai, n_ice, q_rim, b_rim,
+        tke, draft_area) = physical_state
     ρ = air_density(physical_state, params)
     n = n_mass_flux_subdomains(turbconv_model)
     ρtke = ρ * tke
@@ -174,10 +177,20 @@ function turbconv_center_variables(
                 chem_sgs...),
             turbconv_model,
         )
+    elseif microphysics_model isa NonEquilibriumMicrophysics2MP3
+        sgsʲs = uniform_subdomains(
+            (; ρa, mse, q_tot,
+                q_lcl = q_liq, q_icl = q_ice, q_rai, q_sno,
+                n_lcl = n_liq, n_rai,
+                n_ice, q_rim, b_rim,
+                chem_sgs...,
+            ),
+            turbconv_model,
+        )
     else  # NonEquilibriumMicrophysics2M
         sgsʲs = uniform_subdomains(
             (; ρa, mse, q_tot,
-                q_lcl = q_liq, q_ice, q_rai,
+                q_lcl = q_liq, q_icl = q_ice, q_rai, q_sno,
                 n_lcl = n_liq, n_rai,
                 chem_sgs...,
             ),
