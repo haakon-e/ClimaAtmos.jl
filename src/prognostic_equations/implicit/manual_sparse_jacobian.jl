@@ -297,6 +297,20 @@ function sgs_massflux_jacobian_blocks(Y, atmos)
             name -> (name, @name(f.u₃)) => similar(Y.c, BidiagonalRow_ACT3),
             sedimenting_names,
         )...,
+        # Grid-mean rows' dependence on the frozen updraft state u₃ʲ (faces,
+        # BidiagonalRow_ACT3) and ρaʲ (centers, TridiagonalRow). The u₃ʲ/ρaʲ
+        # diagonal blocks stay -I.
+        map(
+            name ->
+                (name, @name(f.sgsʲs.:(1).u₃)) =>
+                    similar(Y.c, BidiagonalRow_ACT3),
+            (@name(c.ρe_tot), tracer_names...),
+        )...,
+        map(
+            name ->
+                (name, @name(c.sgsʲs.:(1).ρa)) => similar(Y.c, TridiagonalRow),
+            (@name(c.ρe_tot), tracer_names...),
+        )...,
         (@name(c.ρe_tot), @name(c.sgsʲs.:(1).mse)) =>
             similar(Y.c, TridiagonalRow),
         (@name(c.ρe_tot), @name(c.ρ)) => similar(Y.c, TridiagonalRow),
@@ -405,12 +419,12 @@ function jacobian_solver_algorithm(
 
     mass_and_surface_names = (@name(c.ρ), sfc_if_available...)
     available_scalar_names = (
+        sgs_ρa_if_available...,
         mass_and_surface_names...,
         unrolled_map(center_state_name, microphysics_tracer_names(Y))...,
         @name(c.ρe_tot),
         ρtke_if_available...,
         sgs_scalar_names...,
-        sgs_ρa_if_available...,
     )
 
     velocity_alg = MatrixFields.BlockLowerTriangularSolve(
@@ -438,14 +452,21 @@ function jacobian_solver_algorithm(
         else
             MatrixFields.BlockLowerTriangularSolve(mass_and_surface_names...)
         end
+        # The (analytically frozen, -I diagonal) updraft area density ρaʲ
+        # depends on no other scalar, and the grid-mean mass-flux rows
+        # (ρe_tot, ρq_tot, condensate masses) now depend on it (see
+        # `sgs_massflux_jacobian_blocks`), so it is solved first.
         scalar_alg =
             if atmos.turbconv_model isa PrognosticEDMFX
                 MatrixFields.BlockLowerTriangularSolve(
-                    sgs_sedimenting_names...;
+                    sgs_ρa_if_available...;
                     alg₂ = MatrixFields.BlockLowerTriangularSolve(
-                        @name(c.sgsʲs.:(1).q_tot),
-                        @name(c.sgsʲs.:(1).mse);
-                        alg₂ = gs_scalar_subalg,
+                        sgs_sedimenting_names...;
+                        alg₂ = MatrixFields.BlockLowerTriangularSolve(
+                            @name(c.sgsʲs.:(1).q_tot),
+                            @name(c.sgsʲs.:(1).mse);
+                            alg₂ = gs_scalar_subalg,
+                        ),
                     ),
                 )
             else
@@ -1480,6 +1501,58 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
             ) / ᶠJ * (g³³(ᶠgⁱʲ)),
         )
 
+    # grid-mean ∂/∂(updraft u₃ʲ) and ∂/∂(updraft ρaʲ).
+    # The mass-flux tendency is
+    #   Yₜ.c.ρχ += -ᶜadvdivᵥ(ᶠinterp(ρʲ·J)/ᶠJ · (ᶠu³ʲ - ᶠu³) ·
+    #                         ᶠinterp((χʲ - χ)·aʲ))
+    # with aʲ = ρaʲ/ρʲ, so ρʲ·aʲ = ρaʲ. The grid-mean (·, f.u₃) blocks above
+    # carry the -ᶠu³ part; here the +ᶠu³ʲ part is added (opposite sign, with
+    # ∂(ᶠu³ʲ)/∂u₃ʲ = g³³) and the ρaʲ part (which enters through
+    # ᶠinterp(ᶜa_scalar), ∂/∂ρaʲ = (χʲ-χ)/ρʲ).
+    ∂ᶜρe_tot_err_∂ᶠu₃ʲ = matrix[@name(c.ρe_tot), @name(f.sgsʲs.:(1).u₃)]
+    @. ∂ᶜρe_tot_err_∂ᶠu₃ʲ =
+        -dtγ * ᶜadvdivᵥ_matrix() ⋅ DiagonalMatrixRow(
+            ᶠinterp(
+                (Y.c.sgsʲs.:(1).mse + ᶜKʲs.:(1) - ᶜh_tot) *
+                ᶜρʲs.:(1) *
+                ᶜJ *
+                draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+            ) / ᶠJ * (g³³(ᶠgⁱʲ)),
+        )
+
+    ∂ᶜρq_tot_err_∂ᶠu₃ʲ = matrix[@name(c.ρq_tot), @name(f.sgsʲs.:(1).u₃)]
+    @. ∂ᶜρq_tot_err_∂ᶠu₃ʲ =
+        -dtγ * ᶜadvdivᵥ_matrix() ⋅ DiagonalMatrixRow(
+            ᶠinterp(
+                (Y.c.sgsʲs.:(1).q_tot - ᶜq_tot) *
+                ᶜρʲs.:(1) *
+                ᶜJ *
+                draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+            ) / ᶠJ * (g³³(ᶠgⁱʲ)),
+        )
+
+    # vertical_transport carries a leading minus (-ᶜadvdivᵥ), so the ρaʲ
+    # blocks pick up -dtγ (matching the (·, mseʲ)/(·, q_totʲ) blocks above,
+    # which are written as -(ᶜtridiagonal_matrix_scalar)).
+    ∂ᶜρe_tot_err_∂ᶜρaʲ = matrix[@name(c.ρe_tot), @name(c.sgsʲs.:(1).ρa)]
+    @. ∂ᶜρe_tot_err_∂ᶜρaʲ =
+        -dtγ *
+        ᶜadvdivᵥ_matrix() ⋅
+        DiagonalMatrixRow(
+            (ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ) * (ᶠu³ʲs.:(1) - ᶠu³),
+        ) ⋅ ᶠinterp_matrix() ⋅ DiagonalMatrixRow(
+            (Y.c.sgsʲs.:(1).mse + ᶜKʲs.:(1) - ᶜh_tot) / ᶜρʲs.:(1),
+        )
+
+    ∂ᶜρq_tot_err_∂ᶜρaʲ = matrix[@name(c.ρq_tot), @name(c.sgsʲs.:(1).ρa)]
+    @. ∂ᶜρq_tot_err_∂ᶜρaʲ =
+        -dtγ *
+        ᶜadvdivᵥ_matrix() ⋅
+        DiagonalMatrixRow(
+            (ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ) * (ᶠu³ʲs.:(1) - ᶠu³),
+        ) ⋅ ᶠinterp_matrix() ⋅
+        DiagonalMatrixRow((Y.c.sgsʲs.:(1).q_tot - ᶜq_tot) / ᶜρʲs.:(1))
+
     # grid-mean tracers
     # The implicit SGS tracer fluxes are difference-form
     # corrections ρᵏaᵏ(u³ᵏ - u³)(χᵏ - χ) (the grid-mean advection
@@ -1524,6 +1597,28 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
                         draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
                     ) / ᶠJ * (g³³(ᶠgⁱʲ)),
                 )
+
+            # +ᶠu³ʲ and ρaʲ parts of the grid-mean tracer mass-flux row (see
+            # the ρe_tot/ρq_tot blocks above for the sign/derivative notes).
+            ∂ᶜρχ_err_∂ᶠu₃ʲ = matrix[ρχ_state_name, @name(f.sgsʲs.:(1).u₃)]
+            @. ∂ᶜρχ_err_∂ᶠu₃ʲ =
+                -dtγ * ᶜadvdivᵥ_matrix() ⋅ DiagonalMatrixRow(
+                    ᶠinterp(
+                        (ᶜχʲ - specific(ᶜρχ, Y.c.ρ)) *
+                        ᶜρʲs.:(1) *
+                        ᶜJ *
+                        draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+                    ) / ᶠJ * (g³³(ᶠgⁱʲ)),
+                )
+
+            ∂ᶜρχ_err_∂ᶜρaʲ = matrix[ρχ_state_name, @name(c.sgsʲs.:(1).ρa)]
+            @. ∂ᶜρχ_err_∂ᶜρaʲ =
+                -dtγ *
+                ᶜadvdivᵥ_matrix() ⋅
+                DiagonalMatrixRow(
+                    (ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ) * (ᶠu³ʲs.:(1) - ᶠu³),
+                ) ⋅ ᶠinterp_matrix() ⋅
+                DiagonalMatrixRow((ᶜχʲ - specific(ᶜρχ, Y.c.ρ)) / ᶜρʲs.:(1))
         end
     end
     return nothing
