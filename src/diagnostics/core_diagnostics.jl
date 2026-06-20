@@ -337,7 +337,7 @@ compute_cli(state, _, _, ::NonEquilibriumMicrophysics1M) =
     @. lazy(specific(state.c.ρq_icl, state.c.ρ))
 
 compute_cli(state, _, _, ::NonEquilibriumMicrophysics2M) =
-    @. lazy(specific(state.c.ρq_ice, state.c.ρ))
+    @. lazy(specific(state.c.ρq_icl, state.c.ρ))
 
 add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
     long_name = "Mass Fraction of Cloud Ice",
@@ -354,6 +354,7 @@ add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
 ###
 # P3 ice diagnostics (2-moment + P3 only; no CMIP standard names)
 ###
+# Ice number specific content (3d)
 compute_ni(state, cache, time) =
     compute_ni(state, cache, time, cache.atmos.microphysics_model)
 compute_ni(_, _, _, model) = error_diagnostic_variable("ni", model)
@@ -365,6 +366,7 @@ add_diagnostic_variable!(short_name = "ni", units = "kg⁻¹",
     compute = compute_ni,
 )
 
+# Rime mass specific content (3d)
 compute_qrim(state, cache, time) =
     compute_qrim(state, cache, time, cache.atmos.microphysics_model)
 compute_qrim(_, _, _, model) = error_diagnostic_variable("qrim", model)
@@ -381,13 +383,14 @@ compute_frim(state, cache, time) =
     compute_frim(state, cache, time, cache.atmos.microphysics_model)
 compute_frim(_, _, _, model) = error_diagnostic_variable("frim", model)
 compute_frim(state, _, _, ::NonEquilibriumMicrophysics2M) =
-    @. lazy(rime_mass_fraction(state.c.ρq_rim, state.c.ρq_ice))
+    @. lazy(rime_mass_fraction(state.c.ρq_rim, state.c.ρq_icl))
 add_diagnostic_variable!(short_name = "frim", units = "",
     long_name = "Rime Mass Fraction",
     comments = "Rime mass fraction of P3 ice, `q_rim / q_ice` (0 where there is no ice).",
     compute = compute_frim,
 )
 
+# Rime density = q_rim / b_rim (3d) [kg m^-3]
 compute_rhorim(state, cache, time) =
     compute_rhorim(state, cache, time, cache.atmos.microphysics_model)
 compute_rhorim(_, _, _, model) = error_diagnostic_variable("rhorim", model)
