@@ -258,6 +258,29 @@ function jacobian_cache(alg::ManualSparseJacobian, Y, atmos)
                             similar(Y.c, BidiagonalRow_ACT3),
                     available_condensate_names,
                 )...,
+                # Grid-mean rows' dependence on the frozen updraft state u₃ʲ
+                # (faces, BidiagonalRow_ACT3) and ρaʲ (centers, TridiagonalRow).
+                # The u₃ʲ/ρaʲ diagonal blocks stay -I.
+                (@name(c.ρe_tot), @name(f.sgsʲs.:(1).u₃)) =>
+                    similar(Y.c, BidiagonalRow_ACT3),
+                (@name(c.ρq_tot), @name(f.sgsʲs.:(1).u₃)) =>
+                    similar(Y.c, BidiagonalRow_ACT3),
+                (@name(c.ρe_tot), @name(c.sgsʲs.:(1).ρa)) =>
+                    similar(Y.c, TridiagonalRow),
+                (@name(c.ρq_tot), @name(c.sgsʲs.:(1).ρa)) =>
+                    similar(Y.c, TridiagonalRow),
+                map(
+                    name ->
+                        (name, @name(f.sgsʲs.:(1).u₃)) =>
+                            similar(Y.c, BidiagonalRow_ACT3),
+                    available_condensate_names,
+                )...,
+                map(
+                    name ->
+                        (name, @name(c.sgsʲs.:(1).ρa)) =>
+                            similar(Y.c, TridiagonalRow),
+                    available_condensate_names,
+                )...,
                 (@name(c.ρe_tot), @name(c.sgsʲs.:(1).mse)) =>
                     similar(Y.c, TridiagonalRow),
                 # (ρe_tot, ρ) and (ρq_tot, ρ) are needed for the mass flux Jacobian.
@@ -325,7 +348,13 @@ function jacobian_cache(alg::ManualSparseJacobian, Y, atmos)
                 else
                     gs_scalar_subalg
                 end
+            # Solve the (analytically frozen, -I diagonal) updraft area density
+            # ρaʲ first: it depends on no other scalar, and solving it first
+            # makes the grid-mean mass-flux blocks (ρe_tot/ρq_tot/ρχ, ρaʲ)
+            # lower-triangular (otherwise they are upper-triangular A₁₂ entries
+            # that BlockLowerTriangularSolve rejects).
             scalar_alg = MatrixFields.BlockLowerTriangularSolve(
+                sgs_ρa_if_available...,
                 mass_and_surface_names...;
                 alg₂ = scalar_subalg,
             )
@@ -1105,6 +1134,62 @@ function update_jacobian!(alg::ManualSparseJacobian, cache, Y, p, dtγ, t)
                         ) / ᶠJ * (g³³(ᶠgⁱʲ)),
                     )
 
+                # grid-mean ∂/∂(updraft u₃ʲ) and ∂/∂(updraft ρaʲ).
+                # The mass-flux tendency is
+                #   Yₜ.c.ρχ += -ᶜadvdivᵥ(ᶠinterp(ρʲ·J)/ᶠJ · (ᶠu³ʲ - ᶠu³) ·
+                #                         ᶠinterp((χʲ - χ)·aʲ))
+                # with aʲ = ρaʲ/ρʲ, so ρʲ·aʲ = ρaʲ. The grid-mean (·, f.u₃)
+                # blocks above carry the -ᶠu³ part; here we add the +ᶠu³ʲ part
+                # (opposite sign, with ∂(ᶠu³ʲ)/∂u₃ʲ = g³³) and the ρaʲ part
+                # (which enters through ᶠinterp(ᶜa_scalar), ∂/∂ρaʲ = (χʲ-χ)/ρʲ).
+                ∂ᶜρe_tot_err_∂ᶠu₃ʲ =
+                    matrix[@name(c.ρe_tot), @name(f.sgsʲs.:(1).u₃)]
+                @. ∂ᶜρe_tot_err_∂ᶠu₃ʲ =
+                    -dtγ * ᶜadvdivᵥ_matrix() ⋅ DiagonalMatrixRow(
+                        ᶠinterp(
+                            (Y.c.sgsʲs.:(1).mse + ᶜKʲs.:(1) - ᶜh_tot) *
+                            ᶜρʲs.:(1) *
+                            ᶜJ *
+                            draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+                        ) / ᶠJ * (g³³(ᶠgⁱʲ)),
+                    )
+
+                ∂ᶜρq_tot_err_∂ᶠu₃ʲ =
+                    matrix[@name(c.ρq_tot), @name(f.sgsʲs.:(1).u₃)]
+                @. ∂ᶜρq_tot_err_∂ᶠu₃ʲ =
+                    -dtγ * ᶜadvdivᵥ_matrix() ⋅ DiagonalMatrixRow(
+                        ᶠinterp(
+                            (Y.c.sgsʲs.:(1).q_tot - ᶜq_tot) *
+                            ᶜρʲs.:(1) *
+                            ᶜJ *
+                            draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+                        ) / ᶠJ * (g³³(ᶠgⁱʲ)),
+                    )
+
+                # vertical_transport carries a leading minus (-ᶜadvdivᵥ), so
+                # the ρaʲ blocks pick up -dtγ (matching the (·, mseʲ)/(·, q_totʲ)
+                # blocks above, which are written as -(ᶜtridiagonal_matrix_scalar)).
+                ∂ᶜρe_tot_err_∂ᶜρaʲ =
+                    matrix[@name(c.ρe_tot), @name(c.sgsʲs.:(1).ρa)]
+                @. ∂ᶜρe_tot_err_∂ᶜρaʲ =
+                    -dtγ *
+                    ᶜadvdivᵥ_matrix() ⋅
+                    DiagonalMatrixRow(
+                        (ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ) * (ᶠu³ʲs.:(1) - ᶠu³),
+                    ) ⋅ ᶠinterp_matrix() ⋅ DiagonalMatrixRow(
+                        (Y.c.sgsʲs.:(1).mse + ᶜKʲs.:(1) - ᶜh_tot) / ᶜρʲs.:(1),
+                    )
+
+                ∂ᶜρq_tot_err_∂ᶜρaʲ =
+                    matrix[@name(c.ρq_tot), @name(c.sgsʲs.:(1).ρa)]
+                @. ∂ᶜρq_tot_err_∂ᶜρaʲ =
+                    -dtγ *
+                    ᶜadvdivᵥ_matrix() ⋅
+                    DiagonalMatrixRow(
+                        (ᶠinterp(ᶜρʲs.:(1) * ᶜJ) / ᶠJ) * (ᶠu³ʲs.:(1) - ᶠu³),
+                    ) ⋅ ᶠinterp_matrix() ⋅
+                    DiagonalMatrixRow((Y.c.sgsʲs.:(1).q_tot - ᶜq_tot) / ᶜρʲs.:(1))
+
                 # grid-mean tracers
                 if p.atmos.microphysics_model isa Union{
                     NonEquilibriumMicrophysics1M,
@@ -1138,6 +1223,7 @@ function update_jacobian!(alg::ManualSparseJacobian, cache, Y, p, dtγ, t)
                         microphysics_tracers,
                     ) do (ρχ_name, χʲ_name, χ_name)
                         MatrixFields.has_field(Y, ρχ_name) || return
+                        ᶜχʲ = MatrixFields.get_field(Y, χʲ_name)
 
                         ∂ᶜρχ_err_∂ᶜχʲ =
                             matrix[ρχ_name, χʲ_name]
@@ -1146,6 +1232,30 @@ function update_jacobian!(alg::ManualSparseJacobian, cache, Y, p, dtγ, t)
                             ᶜtridiagonal_matrix ⋅
                             DiagonalMatrixRow(draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)))
 
+                        # Draft tracer flux ᶠtracer_upwind(ᶠu³ʲ, χʲ·aʲ) with
+                        # aʲ = ρaʲ/ρʲ; ∂(χʲ·aʲ)/∂ρaʲ = χʲ/ρʲ.
+                        ∂ᶜρχ_err_∂ᶜρaʲ =
+                            matrix[ρχ_name, @name(c.sgsʲs.:(1).ρa)]
+                        @. ∂ᶜρχ_err_∂ᶜρaʲ =
+                            dtγ *
+                            ᶜtridiagonal_matrix ⋅
+                            DiagonalMatrixRow(ᶜχʲ / ᶜρʲs.:(1))
+
+                        # ∂/∂u₃ʲ of the draft tracer flux (the velocity enters
+                        # the upwind transport), with ∂(ᶠu³ʲ)/∂u₃ʲ = g³³.
+                        ∂ᶜρχ_err_∂ᶠu₃ʲ =
+                            matrix[ρχ_name, @name(f.sgsʲs.:(1).u₃)]
+                        @. ∂ᶜρχ_err_∂ᶠu₃ʲ =
+                            dtγ * ᶜtracer_advection_matrix ⋅
+                            DiagonalMatrixRow(
+                                ᶠset_tracer_upwind_bcs(
+                                    ᶠtracer_upwind(
+                                        CT3(sign(ᶠu³ʲ_data)),
+                                        ᶜχʲ *
+                                        draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1)),
+                                    ),
+                                ) * adjoint(C3(sign(ᶠu³ʲ_data))) * g³³(ᶠgⁱʲ),
+                            )
                     end
 
                     # add env flux contributions
