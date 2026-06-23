@@ -673,6 +673,7 @@ function update_advection_jacobian!(matrix, Y, p, dtγ, topography_flag)
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
@@ -931,6 +932,7 @@ function update_diffusion_jacobian!(
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
@@ -1116,6 +1118,7 @@ function update_sgs_advection_jacobian!(matrix, Y, p, dtγ)
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         ᶜa = (@. lazy(draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1))))
         ᶜ∂a∂z = p.scratch.ᶜtemp_scalar_7
@@ -1220,6 +1223,7 @@ function update_sgs_diffusion_jacobian!(
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         MatrixFields.unrolled_foreach(
             sedimenting_sgs_tracer_names(Y),
@@ -1412,6 +1416,7 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
@@ -1489,6 +1494,7 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
     if p.atmos.microphysics_model isa Union{
         NonEquilibriumMicrophysics1M,
         NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
     }
         MatrixFields.unrolled_foreach(
             sedimenting_tracer_names(Y),

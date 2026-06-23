@@ -339,9 +339,10 @@ VALID_CASES = [
     case("lmix",  (:dry, :m0_pedmfx)),
     # 1M / 2M microphysics
     cases(("husra", "hussn", "rwp", "swp"), :m1)...,  # Union{1M, 2M}, single method
-    # "cdnc", "ncra" (2M only) DISABLED (CloudMicrophysics 0.37 compat) and
-    # moved to SKIP_CASES below - see the `:m2` note near `states` above.
-    # cases(("cdnc", "ncra"), :m2)...,  # 2M only
+    # "cdnc", "ncra", "rhorim", "ni", "frim", "qrim" (2M/2M+P3 only) DISABLED
+    # (CloudMicrophysics 0.37 compat) and moved to SKIP_CASES below - see the
+    # `:m2` note near `states` above.
+    # cases(("cdnc", "ncra", "rhorim", "ni", "frim", "qrim"), :m2)...,  # 2M only
     # Smagorinsky-Lilly
     cases(("Dh_smag", "Dv_smag", "strainh_smag", "strainv_smag"), :smag)...,
     # steady-state velocity
@@ -404,19 +405,20 @@ VALID_CASES = [
 #   - negative_scalars_diagnostics.jl : budget monitoring (hus_neg_sum, etc.)
 # These are skipped here; their own test files should cover them.
 #
-# Also temporarily includes 2M-only diagnostics ("cdnc", "ncra", "cdncup",
-# "cdncen", "ncraup", "ncraen") - DISABLED (CloudMicrophysics 0.37 compat):
-# 2-moment microphysics is blocked by an `@assert` in `precomputed_quantities`
-# (src/cache/precomputed_quantities.jl), so their `:m2`/`:m2_pedmfx` fixtures
-# are unavailable. Move these back to VALID_CASES once 2M/2M+P3 compatibility
-# with CloudMicrophysics 0.37 is restored.
+# Also temporarily includes 2M/2M+P3-only diagnostics ("cdnc", "ncra",
+# "cdncup", "cdncen", "ncraup", "ncraen", "rhorim", "ni", "frim", "qrim") -
+# DISABLED (CloudMicrophysics 0.37 compat): 2-moment microphysics is blocked
+# by an `@assert` in `precomputed_quantities` (src/cache/precomputed_quantities.jl),
+# so their `:m2`/`:m2_pedmfx` fixtures are unavailable. Move these back to
+# VALID_CASES once 2M/2M+P3 compatibility with CloudMicrophysics 0.37 is restored.
 #
 SKIP_CASES = Set([
     # tracer_diagnostics.jl
     "loadss", "mmrbcpi", "mmrbcpo", "mmrdust", "mmrocpi", "mmrocpo",
     "mmrso4", "mmrss", "o3",
-    # 2M-only (temporarily disabled, see note above)
+    # 2M/2M+P3-only (temporarily disabled, see note above)
     "cdnc", "ncra", "cdncup", "cdncen", "ncraup", "ncraen",
+    "rhorim", "ni", "frim", "qrim",
     # negative_scalars_diagnostics.jl
     "cli_max", "cli_min", "cli_neg_frac", "cli_neg_mean", "cli_neg_sum",
     "cli_pos_frac", "cli_pos_mean", "cli_pos_sum",
