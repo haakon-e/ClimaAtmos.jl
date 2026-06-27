@@ -149,9 +149,7 @@ atmos_name_map = (;
     :c_smag => :c_smag,
     :alpha_rayleigh_w => :alpha_rayleigh_w,
     :alpha_rayleigh_uh => :alpha_rayleigh_uh,
-    # TODO: rename external CliMA param `alpha_rayleigh_sgs_tracer` → `alpha_rayleigh_tracer`
-    # in ClimaParams.jl; afterwards both sides of this mapping can be renamed in sync.
-    :alpha_rayleigh_sgs_tracer => :alpha_rayleigh_tracer,
+    :alpha_rayleigh_tracer => :alpha_rayleigh_tracer,
     :astronomical_unit => :astro_unit,
     :held_suarez_T_equator_dry => :T_equator_dry,
     :drag_layer_vertical_extent => :σ_b,
@@ -300,7 +298,7 @@ function TurbulenceConvectionParameters(
         :mixing_length_smin_rm => :smin_rm,
         :entr_coeff => :entr_coeff,
         :detr_coeff => :detr_coeff,
-        :EDMF_surface_area => :surface_area,
+        :EDMF_max_surface_area => :surface_area,
         :entr_param_vec => :entr_param_vec,
         :turb_entr_param_vec => :turb_entr_param_vec,
         :entr_mult_limiter_coeff => :entr_mult_limiter_coeff,
