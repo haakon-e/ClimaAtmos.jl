@@ -173,7 +173,9 @@ NVTX.@annotate function set_prognostic_edmf_precomputed_quantities_draft!(
             @. ᶜq_liqʲ = ᶜsa_result.q_liq
             @. ᶜq_iceʲ = ᶜsa_result.q_ice
         end
-        @. ᶜρʲ =
+        # Floor the sub-domain air density at half the grid-mean density; a
+        # degenerate sub-domain state can otherwise drive air_density negative.
+        @. ᶜρʲ = max(
             TD.air_density(
                 thermo_params,
                 ᶜTʲ,
@@ -181,7 +183,9 @@ NVTX.@annotate function set_prognostic_edmf_precomputed_quantities_draft!(
                 ᶜq_tot_nonnegʲ,
                 ᶜq_liqʲ,
                 ᶜq_iceʲ,
-            )
+            ),
+            Y.c.ρ / 2,
+        )
     end
 
     return nothing
