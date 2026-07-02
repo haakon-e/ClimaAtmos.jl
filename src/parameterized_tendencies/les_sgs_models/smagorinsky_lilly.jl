@@ -91,7 +91,7 @@ function set_smagorinsky_lilly_precomputed_quantities!(Y, p, model)
     if is_smagorinsky_UVW_coupled(model)
         ᶜL_h = ᶜL_v = @. lazy(c_smag * cbrt(Δx * Δy * ᶜΔz) * ᶜfb)
     else
-        ᶜL_h = @. lazy(c_smag * Δx)
+        ᶜL_h = @. lazy(c_smag * Δx * ᶜfb)
         ᶜL_v = @. lazy(c_smag * ᶜΔz * ᶜfb)
     end
 
@@ -140,12 +140,11 @@ function horizontal_smagorinsky_lilly_tendency!(Yₜ, Y, p, t, model::Smagorinsk
 
     ## Tracer diffusion and associated mass changes
     foreach_gs_tracer(Yₜ, Y) do ᶜρχₜ, ᶜρχ, ρχ_name
-        ᶜχ = @. lazy(specific(ᶜρχ, ᶜρ))
-        ᶜ∇ₕρD∇χₜ = @. lazy(wdivₕ(ᶜρ * ᶜD_h * gradₕ(ᶜχ)))
-        @. ᶜρχₜ += ᶜ∇ₕρD∇χₜ
+        ᶜ∇ₕD∇ρχₜ = @. lazy(wdivₕ(ᶜD_h * gradₕ(ᶜρχ)))
+        @. ᶜρχₜ += ᶜ∇ₕD∇ρχₜ
         # Rain and snow does not affect the mass
         if ρχ_name == @name(ρq_tot)
-            @. Yₜ.c.ρ += ᶜ∇ₕρD∇χₜ
+            @. Yₜ.c.ρ += ᶜ∇ₕD∇ρχₜ
         end
     end
 end
