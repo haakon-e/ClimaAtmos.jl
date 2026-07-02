@@ -951,7 +951,7 @@ function _fill_2m_tendency_cache_edmf!(
 
     (; ᶜρʲs, ᶜTʲs, ᶜuʲs, ᶜq_tot_nonnegʲs) = p.precomputed
     (; ᶜu⁰, ᶜT⁰, ᶜp, ᶜq_tot_nonneg⁰, ᶜq_liq⁰, ᶜq_ice⁰) = p.precomputed
-    (; ᶜmp_tendency⁰, ᶜmp_tendencyʲs, ᶜlogλʲs, ᶜlogλ⁰) = p.precomputed
+    (; ᶜmp_tendency⁰, ᶜmp_tendencyʲs, ᶜlogλʲs, ᶜlogλ⁰, ᶜmp_in⁰) = p.precomputed
 
     # Get prescribed aerosol concentrations
     seasalt_num = p.scratch.ᶜtemp_scalar_3
@@ -974,12 +974,20 @@ function _fill_2m_tendency_cache_edmf!(
         # Microphysics
         ᶜ∂mp_∂tʲ = ᶜmp_tendencyʲs.:($j)
         ᶜYʲ = Y.c.sgsʲs.:($j)
-        @. ᶜ∂mp_∂tʲ = BMT.bulk_microphysics_tendencies(
-            mode, BMT.Microphysics2Moment(), cm2p, thp,
-            ᶜρʲs.:($$j), ᶜTʲs.:($$j), ᶜq_tot_nonnegʲs.:($$j),
+        # Struct-of-arrays fill (see the grid-mean path): the linear-index
+        # `soa_broadcast!` avoids the CartesianIndex code generation that makes
+        # the substepped 2M+P3 tendency broadcast compile pathologically slowly
+        # on the GPU. The subdomain prognostics are already specific.
+        Fields.soa_broadcast!(
+            (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim, logλ) ->
+                BMT.bulk_microphysics_tendencies(
+                    mode, BMT.Microphysics2Moment(), cm2p, thp, ρ, T,
+                    q_tot, q_lcl, n_lcl, q_rai, n_rai,
+                    q_ice, n_ice, q_rim, b_rim, logλ, dt,
+                ),
+            ᶜ∂mp_∂tʲ, ᶜρʲs.:($j), ᶜTʲs.:($j), ᶜq_tot_nonnegʲs.:($j),
             ᶜYʲ.q_lcl, ᶜYʲ.n_lcl, ᶜYʲ.q_rai, ᶜYʲ.n_rai,
-            ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
-            ᶜlogλʲs.:($$j), dt,
+            ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim, ᶜlogλʲs.:($j),
         )
         # Aerosol activation
         ᶜwʲ = @. lazy(max(0, w_component(Geometry.WVector(ᶜuʲs.:($$j)))))
@@ -1008,10 +1016,30 @@ function _fill_2m_tendency_cache_edmf!(
 
     # Environment mean or quadrature sum over the SGS fluctuations
     # TODO - looks like only mean version is implemented now
-    @. ᶜmp_tendency⁰ = BMT.bulk_microphysics_tendencies(
-        mode, BMT.Microphysics2Moment(), cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
-        ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
-        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt,
+    # The environment specific values are lazy density decompositions over all
+    # subdomains, so they are materialized into `ᶜmp_in⁰` before the
+    # struct-of-arrays tendency fill. `soa_broadcast!` (see the grid-mean path)
+    # then avoids the CartesianIndex code generation that makes the substepped
+    # 2M+P3 tendency broadcast compile pathologically slowly on the GPU.
+    @. ᶜmp_in⁰.ρ = ᶜρ⁰
+    @. ᶜmp_in⁰.q_lcl = ᶜq_lcl⁰
+    @. ᶜmp_in⁰.n_lcl = ᶜn_lcl⁰
+    @. ᶜmp_in⁰.q_rai = ᶜq_rai⁰
+    @. ᶜmp_in⁰.n_rai = ᶜn_rai⁰
+    @. ᶜmp_in⁰.q_ice = ᶜq_ice⁰
+    @. ᶜmp_in⁰.n_ice = ᶜn_ice⁰
+    @. ᶜmp_in⁰.q_rim = ᶜq_rim⁰
+    @. ᶜmp_in⁰.b_rim = ᶜb_rim⁰
+    Fields.soa_broadcast!(
+        (ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim, logλ) ->
+            BMT.bulk_microphysics_tendencies(
+                mode, BMT.Microphysics2Moment(), cm2p, thp, ρ, T,
+                q_tot, q_lcl, n_lcl, q_rai, n_rai,
+                q_ice, n_ice, q_rim, b_rim, logλ, dt,
+            ),
+        ᶜmp_tendency⁰, ᶜmp_in⁰.ρ, ᶜT⁰, ᶜq_tot_nonneg⁰,
+        ᶜmp_in⁰.q_lcl, ᶜmp_in⁰.n_lcl, ᶜmp_in⁰.q_rai, ᶜmp_in⁰.n_rai,
+        ᶜmp_in⁰.q_ice, ᶜmp_in⁰.n_ice, ᶜmp_in⁰.q_rim, ᶜmp_in⁰.b_rim, ᶜlogλ⁰,
     )
     # The mode's substep limiter + positivity floor replaces the standalone
     # warm-rain coupled-sink limiter here.
@@ -1068,9 +1096,22 @@ function _fill_2m_tendency_cache_gridmean!(
     # forward-Eulers the bulk tendency over `dt/n_substeps` substeps (logλ held
     # fixed) and returns the dt-averaged result, which the IMEX loop sees as a
     # constant explicit forcing.
-    @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
-        mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
-        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ, dt,
+    # Linear-index struct-of-arrays fill: `Fields.soa_broadcast!` indexes the
+    # underlying arrays linearly, avoiding the CartesianIndex code generation
+    # that makes the (complex, substepped) 2M+P3 tendency broadcast compile
+    # pathologically slowly on the GPU. Bit-identical to the broadcast; the
+    # `specific` conversions are inlined from the raw prognostics so the inputs
+    # stay scalar fields.
+    Fields.soa_broadcast!(
+        (ρ, T, ρqt, ρql, ρnl, ρqr, ρnr, ρqi, ρni, ρqrim, ρbrim, lλ) ->
+            BMT.bulk_microphysics_tendencies(
+                mode, BMT.Microphysics2Moment(), cm2p, thp, ρ, T,
+                specific(ρqt, ρ), specific(ρql, ρ), specific(ρnl, ρ),
+                specific(ρqr, ρ), specific(ρnr, ρ), specific(ρqi, ρ),
+                specific(ρni, ρ), specific(ρqrim, ρ), specific(ρbrim, ρ), lλ, dt,
+            ),
+        ᶜmp_tendency, Y.c.ρ, ᶜT, Y.c.ρq_tot, Y.c.ρq_lcl, Y.c.ρn_lcl,
+        Y.c.ρq_rai, Y.c.ρn_rai, Y.c.ρq_ice, Y.c.ρn_ice, Y.c.ρq_rim, Y.c.ρb_rim, ᶜlogλ,
     )
 
     # Aerosol activation source for the droplet number, mirroring the EDMF

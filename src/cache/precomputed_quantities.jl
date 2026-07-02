@@ -196,6 +196,14 @@ function precomputed_quantities(Y, atmos)
         dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
         dn_lcl_activation_dt::FT,
     }
+    # Concrete env-subdomain inputs to the 2M+P3 `bulk_microphysics_tendencies`
+    # call. The environment specific values are lazy density decompositions over
+    # all subdomains, so they are materialized into this buffer before the
+    # struct-of-arrays tendency fill (`soa_broadcast!` requires concrete fields).
+    MP23_IN_NT = @NamedTuple{
+        ρ::FT, q_lcl::FT, n_lcl::FT, q_rai::FT, n_rai::FT,
+        q_ice::FT, n_ice::FT, q_rim::FT, b_rim::FT,
+    }
 
     if atmos.microphysics_model isa EquilibriumMicrophysics0M
         precipitation_quantities = (;
@@ -266,6 +274,7 @@ function precomputed_quantities(Y, atmos)
             precipitation_sgs_quantities = (;
                 precipitation_sgs_quantities...,
                 ᶜmp_tendency⁰ = similar(Y.c, MP23_NT),
+                ᶜmp_in⁰ = similar(Y.c, MP23_IN_NT),  # materialized env tendency inputs
                 ᶜwnᵢ⁰ = similar(Y.c, FT),   # env number-weighted P3 ice vel
                 ᶜwᵢ⁰ = similar(Y.c, FT),    # env mass-weighted P3 ice vel
                 ᶜlogλ⁰ = similar(Y.c, FT),  # env P3 logλ

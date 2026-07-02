@@ -18,9 +18,10 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
     "number of bulk-tendency substeps on the SGS-quadrature path"
     n_substeps_quad::Int = 1
 end
-@kwdef struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel
+@kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
+              AbstractMicrophysicsModel
     "method for computing the bulk microphysics tendencies"
-    tendency_mode::BMT.TendencyMode = BMT.SubsteppedAverage(; n_substeps = 1)
+    tendency_mode::TM = BMT.SubsteppedAverage(; n_substeps = 1)
 end
 
 const NonEquilibriumMicrophysics = Union{
