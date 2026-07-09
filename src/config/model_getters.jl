@@ -14,7 +14,7 @@ function get_microphysics_model(parsed_args, params = nothing)
         tendency_mode = get_microphysics_tendency_mode_1m(parsed_args)
         NonEquilibriumMicrophysics1M(; tendency_mode, n_substeps, n_substeps_quad)
     elseif model_name == "2M"
-        n_substeps = parsed_args["microphysics_n_substeps"]
+        n_substeps = get(parsed_args, "microphysics_n_substeps", 1)
         tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
         NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
     else
@@ -56,25 +56,30 @@ end
     get_microphysics_tendency_mode_2m(parsed_args)
 
 Map the `microphysics_averaging_mode` config string to the corresponding
-2-moment (+P3) bulk-tendency averaging mode from
-`CloudMicrophysics.BulkMicrophysicsTendencies`. 2M+P3 has no donor matrix, so
-only `SubsteppedAverage` (`"substepped"`, or the global `"linearized"`
-default) and `"rosenbrock_exact"` are valid; `"instantaneous"` and donor
-`"rosenbrock"` error. `n_substeps` is threaded separately as a call-site
-argument, not carried by the mode.
+2-moment (+P3) `RosenbrockAverage` preset from
+`CloudMicrophysics.BulkMicrophysicsTendencies`: `"manual"` (`rosenbrock_manual()`),
+`"donor"` (`rosenbrock_donor()`), `"coupled"` (`rosenbrock_coupled()`), and
+`"exact"` (`rosenbrock_exact()`). An unset key and the shared `"linearized"`
+default both resolve to the provisional `rosenbrock_manual()` default.
+`n_substeps` is threaded separately as a call-site argument, not carried by the
+mode.
 """
 function get_microphysics_tendency_mode_2m(parsed_args)
     BMT = CM.BulkMicrophysicsTendencies
-    mode_name = parsed_args["microphysics_averaging_mode"]
-    if mode_name in ("linearized", "substepped")
-        BMT.SubsteppedAverage()
-    elseif mode_name == "rosenbrock_exact"
+    mode_name = get(parsed_args, "microphysics_averaging_mode", "manual")
+    if mode_name in ("manual", "linearized")
+        BMT.rosenbrock_manual()
+    elseif mode_name == "donor"
+        BMT.rosenbrock_donor()
+    elseif mode_name == "coupled"
+        BMT.rosenbrock_coupled()
+    elseif mode_name == "exact"
         BMT.rosenbrock_exact()
     else
         error(
             """Unknown microphysics_averaging_mode `$mode_name` for 2M/2M+P3 \
-            microphysics. Expected: "substepped" (or the "linearized" default) \
-            or "rosenbrock_exact".""",
+            microphysics. Expected: "manual" (default), "donor", "coupled", \
+            or "exact".""",
         )
     end
 end

@@ -1078,12 +1078,11 @@ function _fill_2m_tendency_cache_gridmean!(
     ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
     ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
 
-    # Compute the CloudMicrophysics-averaged (substepped, satadj- and
-    # positivity-floor-limited) microphysics tendency. With `n_substeps == 1`
-    # this reduces to a single BMT call plus the mode's limiter; `n_substeps > 1`
-    # forward-Eulers the bulk tendency over `dt/n_substeps` substeps (logλ held
-    # fixed) and returns the dt-averaged result, which the IMEX loop sees as a
-    # constant explicit forcing.
+    # Compute the CloudMicrophysics-averaged microphysics tendency. With
+    # `n_substeps == 1` this reduces to a single BMT call plus the mode's limiter;
+    # `n_substeps > 1` averages the bulk tendency over `dt/n_substeps` substeps
+    # (logλ held fixed) and returns the dt-averaged result, which the IMEX loop
+    # sees as a constant explicit forcing.
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
         ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,

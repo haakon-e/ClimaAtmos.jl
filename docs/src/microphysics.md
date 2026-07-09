@@ -101,10 +101,15 @@ defaults differ by scheme:
   documentation](https://clima.github.io/CloudMicrophysics.jl/dev/RosenbrockNumerics/)).
   The 1-moment model also carries a separate substep count `n_substeps_quad` for
   the subgrid-scale quadrature path.
-- 2-moment + P3 (`NonEquilibriumMicrophysics2M`) defaults to
-  `BMT.SubsteppedAverage`, in which the bulk tendency is advanced with explicit
-  forward-Euler substeps of size ``\Delta t / n_\mathrm{substeps}`` and the
-  step-averaged result is returned.
+- 2-moment + P3 (`NonEquilibriumMicrophysics2M`) selects its mode from the
+  `microphysics_averaging_mode` configuration option through
+  `get_microphysics_tendency_mode_2m`, choosing among the `BMT.RosenbrockAverage`
+  presets: `"manual"` maps to `BMT.rosenbrock_manual`, `"donor"` to
+  `BMT.rosenbrock_donor`, `"coupled"` to `BMT.rosenbrock_coupled`, and `"exact"`
+  to `BMT.rosenbrock_exact`. An unset key and the shared `"linearized"` default
+  both resolve to `BMT.rosenbrock_manual`. This default is provisional; the
+  production mode for 2-moment + P3 is an open question, and every preset stays
+  configuration-selectable.
 
 The mode carries its own substep count ``n_\mathrm{substeps}``. The averaging
 mode and its substep count are properties of the *model*, selected at
@@ -112,28 +117,16 @@ construction from configuration; they are independent of the IMEX time-stepping
 split discussed below. With ``n_\mathrm{substeps} = 1`` the substepped average
 reduces to a single bulk-tendency evaluation followed by the mode's limiter.
 
-!!! note "Convergence of the 2-moment + P3 default"
-    A consistent increment limiter must vanish as the substep size
-    ``h = \Delta t / n_\mathrm{substeps} \to 0``; otherwise it biases the
-    converged solution. The default `BMT.SubsteppedAverage` limiter for 2-moment +
-    P3 scales the condensation and deposition tendencies by a saturation-mass
-    ratio that does not depend on ``h``, so it does not vanish under substep
-    refinement. Warm-rain and cold/ice states still converge, but mixed-phase
-    states do not: the limiter zeros the ice sink while passing the rain-number
-    source from ice melting, over-producing rain number in mixed-cold states, and
-    it has no per-substep positivity floor, so it can drive the ice mass negative
-    in mixed-warm states. `BMT.rosenbrock_exact` instead uses an increment
-    limiter that activates only when a substep would cross saturation and scales
-    the whole increment by a fraction, so it vanishes as ``h \to 0`` and converges
-    in all regimes. It is the convergent alternative for 2-moment + P3. Forming the
-    exact Jacobian makes a single microphysics evaluation roughly an order of
-    magnitude more expensive than the explicit `BMT.SubsteppedAverage`; amortized
-    over a full coupled step — dynamics, transport, turbulence, radiation — the
-    full-step cost difference is much smaller, and is small wherever microphysics is
-    a fraction of the step.
-    Making the `BMT.SubsteppedAverage` limiter substep-consistent and adding a
-    positivity floor is being addressed so that 2-moment + P3 explicit averaging
-    is both inexpensive and convergent.
+!!! note "2-moment + P3 default mode"
+    `BMT.rosenbrock_manual` combines the hand-built `BMT.ManualJacobian` with the
+    end-state saturation adjustment. The `BMT.ManualJacobian` carries the stiff
+    condensation, deposition, and number-adjustment couplings as closed-form
+    analytic derivatives and the remaining transfers as donor-based
+    linearizations, avoiding the `ForwardDiff` pass of `BMT.rosenbrock_exact`.
+    `BMT.rosenbrock_exact` forms the exact Jacobian with `ForwardDiff` and takes
+    the growth diagonal explicitly; it shares the end-state saturation-adjustment
+    limiter with `BMT.rosenbrock_manual`. The production mode for 2-moment + P3 is
+    unsettled, so the default is provisional.
 
 The model type itself is not parameterized by the (configuration-selected)
 concrete mode: `tendency_mode` is declared with the abstract type
@@ -226,7 +219,7 @@ ClimaAtmos IMEX split.
 
 ```mermaid
 flowchart TD
-    A["model.tendency_mode<br/>(BMT.TendencyMode; default BMT.SubsteppedAverage, n_substeps)"] --> B
+    A["model.tendency_mode<br/>(BMT.TendencyMode; 2M+P3 default BMT.rosenbrock_manual, n_substeps)"] --> B
     subgraph fill["cache fill (per RK stage, or per step via substep callback)"]
         B["set_microphysics_tendency_cache! /<br/>_fill_2m_tendency_cache_*!"] --> C["BMT.bulk_microphysics_tendencies<br/>(substep + limiters)"]
         C --> D["p.precomputed.ᶜmp_tendency<br/>(8 prognostic tendencies)"]

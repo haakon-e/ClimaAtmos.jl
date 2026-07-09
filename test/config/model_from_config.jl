@@ -66,17 +66,21 @@ end
             ),
             job_id = "test_2m_avg_$(m)",
         ).parsed_args
-    # global default `linearized` and the explicit `substepped` both map to the
-    # explicit SubsteppedAverage for 2M+P3 (no donor-linearized 2M scheme)
-    for m in ("linearized", "substepped")
+    BMT = CA.BMT
+    # global default `linearized` and the explicit `manual` both map to the
+    # provisional `rosenbrock_manual` preset for 2M+P3
+    for m in ("linearized", "manual")
         model = CA.get_microphysics_model(pa(m))
-        @test nameof(typeof(model.tendency_mode)) == :SubsteppedAverage
+        @test model.tendency_mode == BMT.rosenbrock_manual()
         @test model.n_substeps == 5
     end
-    # rosenbrock_exact selects the exact-Jacobian linearized-implicit mode
-    @test nameof(typeof(CA.get_microphysics_model(pa("rosenbrock_exact")).tendency_mode)) ==
-          :RosenbrockAverage
-    # 1-moment-only modes are rejected for 2M+P3
+    # each explicit preset string selects its `RosenbrockAverage` configuration
+    @test CA.get_microphysics_model(pa("donor")).tendency_mode == BMT.rosenbrock_donor()
+    @test CA.get_microphysics_model(pa("coupled")).tendency_mode ==
+          BMT.rosenbrock_coupled()
+    @test CA.get_microphysics_model(pa("exact")).tendency_mode == BMT.rosenbrock_exact()
+    # unknown / 1-moment-only strings are rejected for 2M+P3
     @test_throws ErrorException CA.get_microphysics_model(pa("instantaneous"))
     @test_throws ErrorException CA.get_microphysics_model(pa("rosenbrock"))
+    @test_throws ErrorException CA.get_microphysics_model(pa("substepped"))
 end

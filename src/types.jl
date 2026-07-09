@@ -29,10 +29,11 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
 end
 @kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
               AbstractMicrophysicsModel
+    # Provisional 2M+P3 default; production mode is unsettled. Any RosenbrockAverage preset is selectable via microphysics_averaging_mode.
     """
     method for computing the bulk microphysics tendencies
     """
-    tendency_mode::TM = BMT.SubsteppedAverage()
+    tendency_mode::TM = BMT.rosenbrock_manual()
     """
     number of bulk-tendency substeps for the mode's implicit averaging
     """
