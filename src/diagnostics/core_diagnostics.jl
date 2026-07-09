@@ -339,6 +339,9 @@ compute_cli(state, _, _, ::NonEquilibriumMicrophysics1M) =
 compute_cli(state, _, _, ::NonEquilibriumMicrophysics2M) =
     @. lazy(specific(state.c.ρq_icl, state.c.ρ))
 
+compute_cli(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
+    @. lazy(specific(state.c.ρq_ice, state.c.ρ))
+
 add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
     long_name = "Mass Fraction of Cloud Ice",
     standard_name = "mass_fraction_of_cloud_ice_in_air",
@@ -357,7 +360,7 @@ add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
 compute_ni(state, cache, time) =
     compute_ni(state, cache, time, cache.atmos.microphysics_model)
 compute_ni(_, _, _, model) = error_diagnostic_variable("ni", model)
-compute_ni(state, _, _, ::NonEquilibriumMicrophysics2M) =
+compute_ni(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
     @. lazy(specific(state.c.ρn_ice, state.c.ρ))
 add_diagnostic_variable!(short_name = "ni", units = "kg⁻¹",
     long_name = "Ice Number Specific Content",
@@ -368,7 +371,7 @@ add_diagnostic_variable!(short_name = "ni", units = "kg⁻¹",
 compute_qrim(state, cache, time) =
     compute_qrim(state, cache, time, cache.atmos.microphysics_model)
 compute_qrim(_, _, _, model) = error_diagnostic_variable("qrim", model)
-compute_qrim(state, _, _, ::NonEquilibriumMicrophysics2M) =
+compute_qrim(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
     @. lazy(specific(state.c.ρq_rim, state.c.ρ))
 add_diagnostic_variable!(short_name = "qrim", units = "kg kg⁻¹",
     long_name = "Rime Mass Specific Content",
@@ -380,8 +383,8 @@ import CloudMicrophysics.Utilities: rime_mass_fraction, rime_density
 compute_frim(state, cache, time) =
     compute_frim(state, cache, time, cache.atmos.microphysics_model)
 compute_frim(_, _, _, model) = error_diagnostic_variable("frim", model)
-compute_frim(state, _, _, ::NonEquilibriumMicrophysics2M) =
-    @. lazy(rime_mass_fraction(state.c.ρq_rim, state.c.ρq_icl))
+compute_frim(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
+    @. lazy(rime_mass_fraction(state.c.ρq_rim, state.c.ρq_ice))
 add_diagnostic_variable!(short_name = "frim", units = "",
     long_name = "Rime Mass Fraction",
     comments = "Rime mass fraction of P3 ice, `q_rim / q_ice` (0 where there is no ice).",
@@ -391,7 +394,7 @@ add_diagnostic_variable!(short_name = "frim", units = "",
 compute_rhorim(state, cache, time) =
     compute_rhorim(state, cache, time, cache.atmos.microphysics_model)
 compute_rhorim(_, _, _, model) = error_diagnostic_variable("rhorim", model)
-compute_rhorim(state, _, _, ::NonEquilibriumMicrophysics2M) =
+compute_rhorim(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
     @. lazy(rime_density(state.c.ρq_rim, state.c.ρb_rim))
 add_diagnostic_variable!(short_name = "rhorim", units = "kg m^-3",
     long_name = "Rime Density",
@@ -636,7 +639,11 @@ compute_husra(state, cache, time) =
 compute_husra(_, _, _, model) = error_diagnostic_variable("husra", model)
 
 compute_husra(state, _, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
+    ::Union{
+        NonEquilibriumMicrophysics1M,
+        NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
+    },
 ) = @. lazy(specific(state.c.ρq_rai, state.c.ρ))
 
 add_diagnostic_variable!(short_name = "husra", units = "kg kg^-1",
@@ -670,7 +677,10 @@ compute_cdnc(state, cache, time) =
     compute_cdnc(state, cache, time, cache.atmos.microphysics_model)
 compute_cdnc(_, _, _, model) = error_diagnostic_variable("cdnc", model)
 
-compute_cdnc(state, _, _, ::NonEquilibriumMicrophysics2M) = state.c.ρn_lcl
+compute_cdnc(
+    state, _, _,
+    ::Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3},
+) = state.c.ρn_lcl
 
 add_diagnostic_variable!(short_name = "cdnc", units = "m^-3",
     long_name = "Cloud Liquid Droplet Number Concentration",
@@ -686,7 +696,10 @@ compute_ncra(state, cache, time) =
     compute_ncra(state, cache, time, cache.atmos.microphysics_model)
 compute_ncra(_, _, _, model) = error_diagnostic_variable("ncra", model)
 
-compute_ncra(state, _, _, ::NonEquilibriumMicrophysics2M) = state.c.ρn_rai
+compute_ncra(
+    state, _, _,
+    ::Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3},
+) = state.c.ρn_rai
 
 add_diagnostic_variable!(short_name = "ncra", units = "m^-3",
     long_name = "Raindrop Number Concentration",
@@ -1096,7 +1109,11 @@ compute_rwp(state, cache, time) =
 compute_rwp(_, _, _, model) = error_diagnostic_variable("rwp", model)
 
 function compute_rwp(state, cache, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
+    ::Union{
+        NonEquilibriumMicrophysics1M,
+        NonEquilibriumMicrophysics2M,
+        NonEquilibriumMicrophysics2MP3,
+    },
 )
     rwp = cache.scratch.ᶠtemp_field_level
     Operators.column_integral_definite!(rwp, state.c.ρq_rai)

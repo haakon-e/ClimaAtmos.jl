@@ -27,10 +27,13 @@ internal_energy_func(
 internal_energy_func(
     ::Union{
         MatrixFields.FieldName{(:q_icl,)},
+        MatrixFields.FieldName{(:q_ice,)},
         MatrixFields.FieldName{(:q_sno,)},
         MatrixFields.FieldName{(:ρq_icl,)},
+        MatrixFields.FieldName{(:ρq_ice,)},
         MatrixFields.FieldName{(:ρq_sno,)},
         MatrixFields.FieldName{(:c, :ρq_icl)},
+        MatrixFields.FieldName{(:c, :ρq_ice)},
         MatrixFields.FieldName{(:c, :ρq_sno)},
     },
 ) = TD.internal_energy_ice
@@ -89,7 +92,7 @@ constructs internally.
 """
 set_p3_logλ!(Y, p, _, _) = nothing
 function set_p3_logλ!(
-    Y, p, ::NonEquilibriumMicrophysics2M, turbconv_model::PrognosticEDMFX,
+    Y, p, ::NonEquilibriumMicrophysics2MP3, turbconv_model::PrognosticEDMFX,
 )
     (; ᶜlogλ⁰, ᶜlogλʲs) = p.precomputed
     cm2p = CAP.microphysics_2m_params(p.params)
@@ -113,7 +116,7 @@ function set_p3_logλ!(
         ᶜstate_p3ʲ = @. lazy(
             CMP3.state_from_prognostic(
                 p3_ice.scheme,
-                max(0, ᶜYʲ.q_icl), max(0, ᶜYʲ.n_ice),
+                max(0, ᶜYʲ.q_ice), max(0, ᶜYʲ.n_ice),
                 max(0, ᶜYʲ.q_rim), max(0, ᶜYʲ.b_rim),
             ),
         )
@@ -121,15 +124,15 @@ function set_p3_logλ!(
     end
     return nothing
 end
-function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2M, _)
+function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2MP3, _)
     (; ᶜlogλ) = p.precomputed
-    (; ρq_icl, ρn_ice, ρq_rim, ρb_rim) = Y.c
+    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
     cm2p = CAP.microphysics_2m_params(p.params)
     p3_ice = cm2p.ice
     ᶜstate_p3 = @. lazy(
         CMP3.state_from_prognostic(
             p3_ice.scheme,
-            max(0, ρq_icl), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
         ),
     )
     @. ᶜlogλ = CMP3.get_distribution_logλ(ᶜstate_p3)
@@ -303,7 +306,7 @@ end
 function set_precipitation_velocities!(
     Y,
     p,
-    microphysics_model::NonEquilibriumMicrophysics2M,
+    microphysics_model::NonEquilibriumMicrophysics2MP3,
     turbconv_model::PrognosticEDMFX,
 )
     (; ᶜwₗ, ᶜwᵢ, ᶜwnᵢ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ) = p.precomputed
@@ -431,7 +434,7 @@ function set_precipitation_velocities!(
         ᶜstate_p3ʲ = @. lazy(
             CMP3.state_from_prognostic(
                 p3_ice.scheme,
-                max(0, ᶜYʲ.q_icl), max(0, ᶜYʲ.n_ice),
+                max(0, ᶜYʲ.q_ice), max(0, ᶜYʲ.n_ice),
                 max(0, ᶜYʲ.q_rim), max(0, ᶜYʲ.b_rim),
             ),
         )
@@ -449,8 +452,8 @@ function set_precipitation_velocities!(
     @. ᶜwᵢ = ᶜρa⁰ * ᶜq_icl⁰ * ᶜwᵢ⁰
     @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_icl⁰)
     for j in 1:n
-        @. ᶜwᵢ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_icl * ᶜwᵢʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_icl)
+        @. ᶜwᵢ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_ice * ᶜwᵢʲs.:($$j)
+        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_ice)
     end
     @. ᶜwᵢ = ifelse(ᶜρχ > FT(0), ᶜwᵢ / ᶜρχ, FT(0))
 
@@ -540,17 +543,17 @@ function set_precipitation_velocities!(
             (
                 ᶜwₗʲs.:($$j) * Y.c.sgsʲs.:($$j).q_lcl * (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
                 ᶜwᵣʲs.:($$j) * Y.c.sgsʲs.:($$j).q_rai * (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
-                ᶜwᵢʲs.:($$j) * Y.c.sgsʲs.:($$j).q_icl * (Iᵢ(thp, ᶜTʲs.:($$j)) + ᶜΦ)
+                ᶜwᵢʲs.:($$j) * Y.c.sgsʲs.:($$j).q_ice * (Iᵢ(thp, ᶜTʲs.:($$j)) + ᶜΦ)
             )
     end
     @. ᶜwₕhₜ = Geometry.WVector(ᶜρwₕhₜ) / Y.c.ρ
 
-    @. ᶜwₜqₜ = WVec(ᶜwₗ * Y.c.ρq_lcl + ᶜwᵢ * Y.c.ρq_icl + ᶜwᵣ * Y.c.ρq_rai) / Y.c.ρ
+    @. ᶜwₜqₜ = WVec(ᶜwₗ * Y.c.ρq_lcl + ᶜwᵢ * Y.c.ρq_ice + ᶜwᵣ * Y.c.ρq_rai) / Y.c.ρ
 
     return nothing
 end
 function set_precipitation_velocities!(
-    Y, p, microphysics_model::NonEquilibriumMicrophysics2M, turbconv_model,
+    Y, p, microphysics_model::NonEquilibriumMicrophysics2MP3, turbconv_model,
 )
     ## liquid quantities (2M warm rain)
     (; ᶜwₗ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
@@ -587,7 +590,7 @@ function set_precipitation_velocities!(
     @. ᶜwₗ = getindex(ᶜliq_w_terms, 2)
 
     ## Ice quantities
-    (; ρq_icl, ρn_ice, ρq_rim, ρb_rim) = Y.c
+    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
     (; ᶜwᵢ) = p.precomputed
 
     # P3 ice params from unified container
@@ -602,7 +605,7 @@ function set_precipitation_velocities!(
     use_aspect_ratio = true  # TODO: Make a config option
     ᶜstate_p3 = @. lazy(
         CMP3.state_from_prognostic(p3_ice.scheme,
-            max(0, ρq_icl), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
         ),
     )
     args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
@@ -610,11 +613,11 @@ function set_precipitation_velocities!(
     @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; use_aspect_ratio)
 
     # compute their contributions to energy and total water advection
-    @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_icl + ᶜwᵣ * ρq_rai) / ρ
+    @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
     @. ᶜwₕhₜ =
         Geometry.WVector(
             ᶜwₗ * ρq_lcl * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwₗ, ᶜu))) +
-            ᶜwᵢ * ρq_icl * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ, ᶜu))) +
+            ᶜwᵢ * ρq_ice * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ, ᶜu))) +
             ᶜwᵣ * ρq_rai * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵣ, ᶜu))),
         ) / ρ
     return nothing
@@ -836,10 +839,10 @@ function set_microphysics_tendency_cache!(
     # (writes into pre-allocated ᶜmp_tendency to avoid NamedTuple allocation)
     sgs_quad = p.atmos.sgs_quadrature
     # Single host-side access of the abstract averaging-mode field; the broadcast
-    # below specializes on the concrete mode (function barrier). The mode carries
-    # its own `n_substeps`; the SGS-quadrature path uses `n_substeps_quad`.
+    # below specializes on the concrete mode (function barrier). `n_substeps` is
+    # stored on the model, not the mode; the SGS-quadrature path uses `n_substeps_quad`.
     mode = mp1m.tendency_mode
-    nsubs = _mode_n_substeps(mode)
+    nsubs = mp1m.n_substeps
     nsubs_quad = mp1m.n_substeps_quad
     if not_quadrature(sgs_quad)
         @. ᶜmp_tendency = microphysics_tendencies_1m(
@@ -874,10 +877,10 @@ function set_microphysics_tendency_cache!(
 
     n = n_mass_flux_subdomains(tm)
     # Single host-side access of the abstract averaging-mode field; the broadcasts
-    # below specialize on the concrete mode (function barrier). The mode carries
-    # its own `n_substeps`; the SGS-quadrature path uses `n_substeps_quad`.
+    # below specialize on the concrete mode (function barrier). `n_substeps` is
+    # stored on the model, not the mode; the SGS-quadrature path uses `n_substeps_quad`.
     mode = mp1m.tendency_mode
-    nsubs = _mode_n_substeps(mode)
+    nsubs = mp1m.n_substeps
     nsubs_quad = mp1m.n_substeps_quad
 
     ### Updraft contribution
@@ -942,7 +945,7 @@ end
 
 
 function set_microphysics_tendency_cache!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
+    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, tm::PrognosticEDMFX,
 )
     # When the substep callback owns the fill, skip the per-stage fill so the
     # explicit microphysics forcing stays constant across the step's RK stages.
@@ -950,7 +953,7 @@ function set_microphysics_tendency_cache!(
     return _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
 end
 function _fill_2m_tendency_cache_edmf!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
+    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, tm::PrognosticEDMFX,
 )
     (; dt) = p
     # Substep-averaging mode (shared with the grid-mean fill), applied per subdomain.
@@ -992,7 +995,7 @@ function _fill_2m_tendency_cache_edmf!(
             mode, BMT.Microphysics2Moment(), cm2p, thp,
             ᶜρʲs.:($$j), ᶜTʲs.:($$j), ᶜq_tot_nonnegʲs.:($$j),
             ᶜYʲ.q_lcl, ᶜYʲ.n_lcl, ᶜYʲ.q_rai, ᶜYʲ.n_rai,
-            ᶜYʲ.q_icl, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
+            ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
             ᶜlogλʲs.:($$j), dt, mp2m.n_substeps,
         )
         # Aerosol activation
@@ -1001,7 +1004,7 @@ function _fill_2m_tendency_cache_edmf!(
             acp, seasalt_num, seasalt_mean_radius, sulfate_num,
             ᶜq_tot_nonnegʲs.:($$j),
             ᶜYʲ.q_lcl + ᶜYʲ.q_rai,
-            ᶜYʲ.q_icl,
+            ᶜYʲ.q_ice,
             ᶜYʲ.n_lcl + ᶜYʲ.n_rai,
             ᶜρʲs.:($$j), ᶜwʲ, cm2p, thp, ᶜTʲs.:($$j), ᶜp, dt, (pap,),
         )
@@ -1041,7 +1044,7 @@ function _fill_2m_tendency_cache_edmf!(
     return nothing
 end
 function set_microphysics_tendency_cache!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2M, _,
+    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, _,
 )
     # When the substep callback owns the fill, skip the per-stage fill so the
     # explicit microphysics forcing stays constant across the step's RK stages.
@@ -1049,7 +1052,7 @@ function set_microphysics_tendency_cache!(
     return _fill_2m_tendency_cache_gridmean!(Y, p, mp2m)
 end
 function _fill_2m_tendency_cache_gridmean!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2M,
+    Y, p, mp2m::NonEquilibriumMicrophysics2MP3,
 )
     (; dt) = p
     (; ᶜT, ᶜp, ᶜu, ᶜq_tot_nonneg, ᶜmp_tendency, ᶜlogλ) = p.precomputed
@@ -1071,7 +1074,7 @@ function _fill_2m_tendency_cache_gridmean!(
     ᶜn_lcl = @. lazy(specific(Y.c.ρn_lcl, Y.c.ρ))
     ᶜn_rai = @. lazy(specific(Y.c.ρn_rai, Y.c.ρ))
     # Get specific quantities (P3 ice)
-    ᶜq_icl = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
+    ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
     ᶜn_ice = @. lazy(specific(Y.c.ρn_ice, Y.c.ρ))
     ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
     ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
@@ -1084,7 +1087,7 @@ function _fill_2m_tendency_cache_gridmean!(
     # constant explicit forcing.
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
-        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_icl, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
         dt, mp2m.n_substeps,
     )
 
@@ -1200,7 +1203,7 @@ function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics1M)
     return nothing
 end
 
-function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2M)
+function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2MP3)
     (; surface_rain_flux, surface_frozen_precip_flux) = p.precomputed
     (; col_integrated_precip_energy_tendency) = p.precomputed
     (; ᶜwᵣ, ᶜwₗ, ᶜwᵢ, ᶜwₕhₜ) = p.precomputed
@@ -1221,8 +1224,8 @@ function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2M)
     sfc_field(x) = Fields.Field(Fields.field_values(Fields.level(x, 1)), sfc_space)
     ᶜq_rai = @. p.scratch.ᶜtemp_scalar = specific(Y.c.ρq_rai, Y.c.ρ)
     ᶜq_lcl = @. p.scratch.ᶜtemp_scalar_2 = specific(Y.c.ρq_lcl, Y.c.ρ)
-    ᶜq_icl = @. p.scratch.ᶜtemp_scalar_3 = specific(Y.c.ρq_icl, Y.c.ρ)
-    sfc_qᵣ, sfc_qₗ, sfc_qᵢ = sfc_field(ᶜq_rai), sfc_field(ᶜq_lcl), sfc_field(ᶜq_icl)
+    ᶜq_ice = @. p.scratch.ᶜtemp_scalar_3 = specific(Y.c.ρq_ice, Y.c.ρ)
+    sfc_qᵣ, sfc_qₗ, sfc_qᵢ = sfc_field(ᶜq_rai), sfc_field(ᶜq_lcl), sfc_field(ᶜq_ice)
     sfc_wᵣ, sfc_wₗ, sfc_wᵢ = sfc_field(ᶜwᵣ), sfc_field(ᶜwₗ), sfc_field(ᶜwᵢ)
     sfc_wₕhₜ = sfc_field(ᶜwₕhₜ.components.data.:1)
 

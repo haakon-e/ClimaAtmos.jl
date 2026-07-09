@@ -33,6 +33,7 @@ or `nothing` if the tracer does not sediment.
 sedimentation_velocity_name(ρχ_name) =
     ρχ_name == @name(ρq_lcl) ? @name(ᶜwₗ) :
     ρχ_name == @name(ρq_icl) ? @name(ᶜwᵢ) :
+    ρχ_name == @name(ρq_ice) ? @name(ᶜwᵢ) :
     ρχ_name == @name(ρq_rai) ? @name(ᶜwᵣ) :
     ρχ_name == @name(ρq_sno) ? @name(ᶜwₛ) :
     ρχ_name == @name(ρn_lcl) ? @name(ᶜwₙₗ) :
@@ -51,16 +52,23 @@ velocity in the first updraft associated with the SGS tracer `χ_name`
 sgs_sedimentation_velocity_name(χ_name) =
     χ_name == @name(q_lcl) ? @name(ᶜwₗʲs.:(1)) :
     χ_name == @name(q_icl) ? @name(ᶜwᵢʲs.:(1)) :
+    χ_name == @name(q_ice) ? @name(ᶜwᵢʲs.:(1)) :
     χ_name == @name(q_rai) ? @name(ᶜwᵣʲs.:(1)) :
     χ_name == @name(q_sno) ? @name(ᶜwₛʲs.:(1)) :
     χ_name == @name(n_lcl) ? @name(ᶜwₙₗʲs.:(1)) :
-    χ_name == @name(n_rai) ? @name(ᶜwₙᵣʲs.:(1)) : nothing
+    χ_name == @name(n_rai) ? @name(ᶜwₙᵣʲs.:(1)) :
+    χ_name == @name(n_ice) ? @name(ᶜwnᵢʲs.:(1)) :
+    χ_name == @name(q_rim) ? @name(ᶜwᵢʲs.:(1)) :
+    χ_name == @name(b_rim) ? @name(ᶜwᵢʲs.:(1)) : nothing
 
 # Candidate lists fix a deterministic order (masses, then number
-# concentrations, then P3 rime quantities) for all process loops.
+# concentrations, then P3 rime quantities) for all process loops. `ρq_icl`
+# (1M/2M bulk ice) and `ρq_ice` (2M+P3 single unified ice mass) are mutually
+# exclusive: a given state has at most one of the two.
 const gs_sedimenting_tracer_candidates = (
     @name(ρq_lcl),
     @name(ρq_icl),
+    @name(ρq_ice),
     @name(ρq_rai),
     @name(ρq_sno),
     @name(ρn_lcl),
@@ -70,18 +78,22 @@ const gs_sedimenting_tracer_candidates = (
     @name(ρb_rim),
 )
 const gs_sedimenting_mass_candidates =
-    (@name(ρq_lcl), @name(ρq_icl), @name(ρq_rai), @name(ρq_sno))
+    (@name(ρq_lcl), @name(ρq_icl), @name(ρq_ice), @name(ρq_rai), @name(ρq_sno))
 
 const sgs_sedimenting_tracer_candidates = (
     @name(q_lcl),
     @name(q_icl),
+    @name(q_ice),
     @name(q_rai),
     @name(q_sno),
     @name(n_lcl),
     @name(n_rai),
+    @name(n_ice),
+    @name(q_rim),
+    @name(b_rim),
 )
 const sgs_sedimenting_mass_candidates =
-    (@name(q_lcl), @name(q_icl), @name(q_rai), @name(q_sno))
+    (@name(q_lcl), @name(q_icl), @name(q_ice), @name(q_rai), @name(q_sno))
 
 """
     sedimenting_tracer_names(Y)
@@ -159,9 +171,11 @@ that are not condensate masses (e.g. number concentrations).
 """
 condensate_phase(name) =
     (name == @name(ρq_lcl) || name == @name(ρq_rai)) ? TD.Liquid() :
-    (name == @name(ρq_icl) || name == @name(ρq_sno)) ? TD.Ice() :
+    (name == @name(ρq_icl) || name == @name(ρq_ice) || name == @name(ρq_sno)) ?
+    TD.Ice() :
     (name == @name(q_lcl) || name == @name(q_rai)) ? TD.Liquid() :
-    (name == @name(q_icl) || name == @name(q_sno)) ? TD.Ice() : nothing
+    (name == @name(q_icl) || name == @name(q_ice) || name == @name(q_sno)) ?
+    TD.Ice() : nothing
 
 """
     internal_energy_function(phase)

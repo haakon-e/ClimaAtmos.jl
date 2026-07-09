@@ -578,8 +578,12 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
         else  # NonEquilibriumMicrophysics
             @. ᶜq_liq =
                 max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
-            @. ᶜq_ice =
-                max(0, specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ))
+            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+                @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
+            else  # NonEquilibriumMicrophysics1M or NonEquilibriumMicrophysics2M
+                @. ᶜq_ice =
+                    max(0, specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ))
+            end
             # Clamp q_tot ≥ q_cond to ensure non-negative vapor (q_vap = q_tot - q_cond)
             @. ᶜq_tot_nonneg =
                 max(ᶜq_liq + ᶜq_ice, specific(Y.c.ρq_tot, Y.c.ρ))

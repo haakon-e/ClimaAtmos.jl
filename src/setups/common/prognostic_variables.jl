@@ -59,10 +59,17 @@ end
 
 moisture_variables(ρ, physical_state, ::DryModel) = (;)
 moisture_variables(ρ, ps, ::EquilibriumMicrophysics0M) = (; ρq_tot = ρ * ps.q_tot)
+# 1M and 2M share the bulk (1-moment-style) ice representation `ρq_icl`; 2M+P3
+# overrides this with the single unified P3 ice mass `ρq_ice` (no `ρq_sno`).
 moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics) = (;
     ρq_tot = ρ * physical_state.q_tot,
     ρq_lcl = ρ * physical_state.q_liq,
     ρq_icl = ρ * physical_state.q_ice,
+)
+moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2MP3) = (;
+    ρq_tot = ρ * physical_state.q_tot,
+    ρq_lcl = ρ * physical_state.q_liq,
+    ρq_ice = ρ * physical_state.q_ice,
 )
 
 # ============================================================================
@@ -86,10 +93,8 @@ function precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2MP3)
         ρn_lcl = ρ * physical_state.n_liq,
         ρn_rai = ρ * physical_state.n_rai,
         ρq_rai = ρ * physical_state.q_rai,
-        ρq_sno = ρ * physical_state.q_sno,
     )
     cold_state = (;
-        ρq_icl = ρ * physical_state.q_ice,
         ρn_ice = ρ * physical_state.n_ice,
         ρq_rim = ρ * physical_state.q_rim,
         ρb_rim = ρ * physical_state.b_rim,
@@ -180,7 +185,7 @@ function turbconv_center_variables(
     elseif microphysics_model isa NonEquilibriumMicrophysics2MP3
         sgsʲs = uniform_subdomains(
             (; ρa, mse, q_tot,
-                q_lcl = q_liq, q_icl = q_ice, q_rai, q_sno,
+                q_lcl = q_liq, q_ice, q_rai,
                 n_lcl = n_liq, n_rai,
                 n_ice, q_rim, b_rim,
                 chem_sgs...,
