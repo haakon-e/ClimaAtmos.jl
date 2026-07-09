@@ -716,11 +716,11 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
     cloud_model = get_cloud_model(pa, params)
 
     fixed_terminal_velocity = pa["fixed_terminal_velocity"]
-    if fixed_terminal_velocity &&
-       microphysics_model isa NonEquilibriumMicrophysics2M
+    if fixed_terminal_velocity && microphysics_model isa
+       Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
         @warn(
             "fixed_terminal_velocity is not implemented for \
-             NonEquilibriumMicrophysics2M; two-moment / P3 sedimentation uses \
+             NonEquilibriumMicrophysics2M/2MP3; two-moment / P3 sedimentation uses \
              diagnostic terminal velocities. Ignoring fixed_terminal_velocity.",
             maxlog = 1
         )
