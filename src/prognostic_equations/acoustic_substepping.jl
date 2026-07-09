@@ -3,7 +3,7 @@
 #####
 
 """
-    horizontal_acoustic_tendency!(Yₜ, Y, p, t)
+    horizontal_acoustic_tendency!(Yₜ, Y, p, t; fast_ke = false)
 
 Compute the horizontal acoustic (sound-wave) contributions to the grid-mean
 prognostic tendencies: the horizontal mass-flux divergence on `ρ`, the
@@ -12,8 +12,19 @@ pressure-gradient (split θᵥ-Exner form) on `uₕ`.
 
 The horizontal acoustic subset of `horizontal_dynamics_tendency!`, sub-cycled by
 the acoustic-substepping timestepper.
+
+When `fast_ke` is `true`, the horizontal kinetic-energy and geopotential gradient
+`gradₕ(ᶜK + ᶜΦ − ᶜΦ_r)` is included here as well, matching the form in
+`horizontal_dynamics_tendency!`, so that the acoustic-substepping driver
+evaluates it inside the sub-cycle rather than freezing it in the slow forcing.
 """
-NVTX.@annotate function horizontal_acoustic_tendency!(Yₜ, Y, p, t)
+NVTX.@annotate function horizontal_acoustic_tendency!(
+    Yₜ,
+    Y,
+    p,
+    t;
+    fast_ke = false,
+)
     (; ᶜu, ᶜp, ᶜT, ᶜh_tot, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice) = p.precomputed
     (; params) = p
     thermo_params = CAP.thermodynamics_params(params)
@@ -35,5 +46,11 @@ NVTX.@annotate function horizontal_acoustic_tendency!(Yₜ, Y, p, t)
             ᶜθ_v_diff * gradₕ(ᶜΠ) + gradₕ(ᶜθ_v_diff * ᶜΠ) - ᶜΠ * gradₕ(ᶜθ_v_diff)
         ) / 2,
     )
+    if fast_ke
+        (; ᶜK) = p.precomputed
+        (; ᶜΦ) = p.core
+        ᶜΦ_r = @. lazy(phi_r(thermo_params, ᶜp))
+        @. Yₜ.c.uₕ -= C12(gradₕ(ᶜK + ᶜΦ - ᶜΦ_r))
+    end
     return nothing
 end

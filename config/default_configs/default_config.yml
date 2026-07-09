@@ -83,6 +83,9 @@ acoustic_substep_order:
 acoustic_substep_damping:
   help: "Divergence-damping coefficient for acoustic substepping. Suppresses the split-explicit resonance between the frozen slow forcing and the sub-cycled acoustic modes. Too small leaves the resonance, too large over-damps the resolved divergent flow."
   value: 1.5
+acoustic_substep_fast_ke:
+  help: "Evaluate the horizontal kinetic-energy and geopotential gradient inside the acoustic sub-cycle instead of freezing it in the slow forcing."
+  value: false
 krylov_rtol:
   help: "Relative tolerance of the Krylov method (only for ClimaTimeSteppers.jl; only used if `use_krylov_method` is `true`)"
   value: 0.1

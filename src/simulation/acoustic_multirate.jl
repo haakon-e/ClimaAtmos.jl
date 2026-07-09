@@ -16,7 +16,7 @@ struct ImplicitVertical end
 struct ExplicitVertical end
 
 """
-    AcousticSubstepTendency(G, G_lim, vertical, ν_d)
+    AcousticSubstepTendency(G, G_lim, vertical, ν_d, fast_ke)
 
 Fast (sub-cycled) explicit tendency: the horizontal acoustic terms (and, for
 `ExplicitVertical`, the vertical acoustic terms), the divergence damping, and the
@@ -28,6 +28,8 @@ frozen slow forcing `G`.
     mutated in place by the outer driver between sub-cycles.
   - `vertical`: vertical-acoustic treatment, `ExplicitVertical` or `ImplicitVertical`.
   - `ν_d`: divergence-damping viscosity [m² s⁻¹]; `0` disables divergence damping.
+  - `fast_ke`: when `true`, include the horizontal kinetic-energy and geopotential
+    gradient in the sub-cycled tendency instead of the frozen slow forcing.
 
 The call form `(f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)` writes the
 sub-step tendency into `Yₜ`, `Yₜ_lim` in place.
@@ -37,11 +39,12 @@ struct AcousticSubstepTendency{G, GL, V, FT}
     G_lim::GL
     vertical::V
     ν_d::FT
+    fast_ke::Bool
 end
 function (f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)
     Yₜ .= zero(eltype(Yₜ))
     Yₜ_lim .= zero(eltype(Yₜ_lim))
-    horizontal_acoustic_tendency!(Yₜ, Y, p, t)
+    horizontal_acoustic_tendency!(Yₜ, Y, p, t; fast_ke = f.fast_ke)
     if f.vertical isa ExplicitVertical
         implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     end
@@ -54,7 +57,7 @@ function (f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)
 end
 
 """
-    AcousticMultirate(inner_alg, n_sub, vertical, outer_stages = 2, β_d = 0.0)
+    AcousticMultirate(inner_alg, n_sub, vertical, outer_stages = 2, β_d = 0.0, fast_ke = false)
 
 A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
 `docs/src/acoustic_substepping.md`.
@@ -67,6 +70,8 @@ A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
   - `vertical`: vertical-acoustic treatment.
   - `outer_stages`: order of the outer combination, `1` or `2`.
   - `β_d`: divergence-damping coefficient.
+  - `fast_ke`: when `true`, evaluate the horizontal kinetic-energy and geopotential
+    gradient inside the sub-cycle instead of freezing it in the slow forcing.
 """
 struct AcousticMultirate{A, V} <: CTS.TimeSteppingAlgorithm
     inner_alg::A
@@ -74,11 +79,14 @@ struct AcousticMultirate{A, V} <: CTS.TimeSteppingAlgorithm
     vertical::V
     outer_stages::Int
     β_d::Float64
+    fast_ke::Bool
 end
 AcousticMultirate(inner_alg, n_sub, vertical) =
-    AcousticMultirate(inner_alg, n_sub, vertical, 2, 0.0)
+    AcousticMultirate(inner_alg, n_sub, vertical, 2, 0.0, false)
 AcousticMultirate(inner_alg, n_sub, vertical, outer_stages) =
-    AcousticMultirate(inner_alg, n_sub, vertical, outer_stages, 0.0)
+    AcousticMultirate(inner_alg, n_sub, vertical, outer_stages, 0.0, false)
+AcousticMultirate(inner_alg, n_sub, vertical, outer_stages, β_d) =
+    AcousticMultirate(inner_alg, n_sub, vertical, outer_stages, β_d, false)
 
 # Sub-step size dt / n_sub. For `ITime`, refine to nanoseconds before dividing
 # so the result stays exact and positive even when the period is coarse relative
@@ -139,7 +147,7 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
     G_lim = zero(u0)
     # Divergence-damping viscosity ν_d = β_d c_ref² fast_dt.
     ν_d = FT(alg.β_d) * c_ref^2 * FT(float(fast_dt))
-    forcing = AcousticSubstepTendency(G, G_lim, alg.vertical, ν_d)
+    forcing = AcousticSubstepTendency(G, G_lim, alg.vertical, ν_d, alg.fast_ke)
     T_imp! = alg.vertical isa ImplicitVertical ? f.T_imp! : nothing
     # The sub-cycle only needs the acoustic precomputed quantities (velocities,
     # pressure, enthalpy), so use the lighter implicit cache rather than the full
@@ -169,14 +177,16 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
 end
 
 # G = T_exp(u) - horizontal acoustic(u), evaluated and left in `G`/`G_lim`.
-# Refreshes the cache `p` to be consistent with `u`.
-function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
+# Refreshes the cache `p` to be consistent with `u`. `fast_ke` must match the
+# sub-cycled tendency so the kinetic-energy gradient is subtracted from `G`
+# exactly when it is sub-cycled.
+function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t, fast_ke)
     f.cache!(u, p, t)
     G .= zero(eltype(G))
     G_lim .= zero(eltype(G_lim))
     f.T_exp_T_lim!(G, G_lim, u, p, t)
     A_buf .= zero(eltype(A_buf))
-    horizontal_acoustic_tendency!(A_buf, u, p, t)
+    horizontal_acoustic_tendency!(A_buf, u, p, t; fast_ke = fast_ke)
     G .-= A_buf
     return nothing
 end
@@ -205,18 +215,28 @@ function CTS.step_u!(integrator, cache::AcousticMultirateCache)
     t = integrator.t
     dt = integrator.dt
 
+    fast_ke = alg.fast_ke
     if alg.outer_stages == 1
         # First-order: freeze the slow forcing over the whole step.
-        acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
+        acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t, fast_ke)
         acoustic_subcycle!(inner_integ, f, u, p, t, dt, n_sub)
         u .= inner_integ.u
     else
         # Second-order: average the slow forcing between step start and a
         # predicted step end (trapezoidal splitting).
         U0 .= u
-        acoustic_slow_forcing!(G, G_lim, A_buf, f, U0, p, t)
+        acoustic_slow_forcing!(G, G_lim, A_buf, f, U0, p, t, fast_ke)
         acoustic_subcycle!(inner_integ, f, U0, p, t, dt, n_sub)
-        acoustic_slow_forcing!(G2, G2_lim, A_buf, f, inner_integ.u, p, t + dt)
+        acoustic_slow_forcing!(
+            G2,
+            G2_lim,
+            A_buf,
+            f,
+            inner_integ.u,
+            p,
+            t + dt,
+            fast_ke,
+        )
         @. G = (G + G2) / 2
         @. G_lim = (G_lim + G2_lim) / 2
         acoustic_subcycle!(inner_integ, f, U0, p, t, dt, n_sub)
