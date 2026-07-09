@@ -127,14 +127,6 @@ TODO: Reduce the number of cached values by computing them on the fly.
 """
 function precomputed_quantities(Y, atmos)
     FT = eltype(Y)
-    # TEMPORARY: 2M and 2M+P3 microphysics are broken under the
-    # CloudMicrophysics 0.37 compat bump (missing required `q_tot` arg in - block
-    # them here until that's fixed. Remove this assertion once compatibility
-    # is restored.
-    @assert !(
-        atmos.microphysics_model isa
-        Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
-    ) "2M and 2M+P3 microphysics are temporarily disabled: incompatible with CloudMicrophysics 0.37 pending a fix."
     @assert !(atmos.microphysics_model isa DryModel) ||
             !(atmos.turbconv_model isa PrognosticEDMFX)
     @assert isnothing(atmos.turbconv_model) ||
@@ -218,8 +210,7 @@ function precomputed_quantities(Y, atmos)
             ᶜwₛ = similar(Y.c, FT),
             ᶜmp_tendency = similar(Y.c, MP1_NT),
         )
-    elseif atmos.microphysics_model isa
-           Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+    elseif atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         # 2-moment microphysics
         precipitation_quantities = (;
             ᶜwₗ = similar(Y.c, FT),
@@ -259,8 +250,7 @@ function precomputed_quantities(Y, atmos)
                 ᶜmp_tendency⁰ = similar(Y.c, MP1_NT),
             )
         end
-    elseif atmos.microphysics_model isa
-           Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+    elseif atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         precipitation_sgs_quantities = (;
             ᶜmp_tendencyʲs = similar(Y.c, NTuple{n, MP23_NT}),
             ᶜwₗʲs = similar(Y.c, NTuple{n, FT}),
@@ -578,9 +568,9 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
         else  # NonEquilibriumMicrophysics
             @. ᶜq_liq =
                 max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
-            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+            if microphysics_model isa NonEquilibriumMicrophysics2M
                 @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
-            else  # NonEquilibriumMicrophysics1M or NonEquilibriumMicrophysics2M
+            else  # NonEquilibriumMicrophysics1M
                 @. ᶜq_ice =
                     max(0, specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ))
             end

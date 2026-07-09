@@ -192,7 +192,7 @@ function diffusion_jacobian_blocks(Y, atmos, diffusion_flag)
         )...,
         (
             !isnothing(atmos.turbconv_model) ||
-            !disable_momentum_vertical_diffusion(atmos.vertical_diffusion) ?
+                !disable_momentum_vertical_diffusion(atmos.vertical_diffusion) ?
             ((@name(c.uₕ), @name(c.uₕ)) => similar(Y.c, TridiagonalRow),) : ()
         )...,
     )
@@ -691,11 +691,8 @@ function update_advection_jacobian!(matrix, Y, p, dtγ, topography_flag)
             dtγ * ᶠp_grad_matrix ⋅ DiagonalMatrixRow(ᶜ∂p∂ρq_tot)
     end
 
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
             e_int_q = condensate_e_int_offset(phase, params)
@@ -950,11 +947,8 @@ function update_diffusion_jacobian!(
             dtγ * ᶜdiffusion_h_matrix ⋅ DiagonalMatrixRow(1 / ᶜρ)
     end
 
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
             e_int_q = condensate_e_int_offset(phase, params)
@@ -1136,11 +1130,8 @@ function update_sgs_advection_jacobian!(matrix, Y, p, dtγ)
     end
 
     # advection and sedimentation of microphysics tracers
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         ᶜa = (@. lazy(draft_area(Y.c.sgsʲs.:(1).ρa, ᶜρʲs.:(1))))
         ᶜ∂a∂z = p.scratch.ᶜtemp_scalar_7
         @. ᶜ∂a∂z = ᶜprecipdivᵥ(ᶠinterp(ᶜJ) / ᶠJ * ᶠright_bias(Geometry.WVector(ᶜa)))
@@ -1241,11 +1232,8 @@ function update_sgs_diffusion_jacobian!(
     @. ∂ᶜq_totʲ_err_∂ᶜq_totʲ +=
         dtγ * DiagonalMatrixRow(1 / ᶜρʲs.:(1)) ⋅ ᶜdiffusion_h_matrix
 
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         MatrixFields.unrolled_foreach(
             sedimenting_sgs_tracer_names(Y),
         ) do χ_name
@@ -1434,11 +1422,8 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
         p.scratch.ᶜtridiagonal_matrix_scalar ⋅
         DiagonalMatrixRow(ᶜ∂p∂ρq_tot / ᶜρ)
 
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         for ρq_name in sedimenting_mass_names(Y)
             phase = condensate_phase(ρq_name)
             e_int_q = condensate_e_int_offset(phase, params)
@@ -1564,11 +1549,8 @@ function update_sgs_massflux_jacobian!(matrix, Y, p, dtγ, diffusion_flag)
     # the updraft entries are O(aʲ). The updraft entries reuse
     # ᶜtridiagonal_matrix_scalar, which is the same for every scalar
     # transported by the updraft flux.
-    if p.atmos.microphysics_model isa Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
+    if p.atmos.microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         MatrixFields.unrolled_foreach(
             sedimenting_tracer_names(Y),
         ) do ρχ_name

@@ -92,21 +92,21 @@ constructs internally.
 """
 set_p3_logλ!(Y, p, _, _) = nothing
 function set_p3_logλ!(
-    Y, p, ::NonEquilibriumMicrophysics2MP3, turbconv_model::PrognosticEDMFX,
+    Y, p, ::NonEquilibriumMicrophysics2M, turbconv_model::PrognosticEDMFX,
 )
     (; ᶜlogλ⁰, ᶜlogλʲs) = p.precomputed
     cm2p = CAP.microphysics_2m_params(p.params)
     p3_ice = cm2p.ice
     n = n_mass_flux_subdomains(turbconv_model)
 
-    ᶜq_icl⁰ = ᶜspecific_env_value(@name(q_icl), Y, p)
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
     ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
     ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
     ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
     ᶜstate_p3⁰ = @. lazy(
         CMP3.state_from_prognostic(
             p3_ice.scheme,
-            max(0, ᶜq_icl⁰), max(0, ᶜn_ice⁰),
+            max(0, ᶜq_ice⁰), max(0, ᶜn_ice⁰),
             max(0, ᶜq_rim⁰), max(0, ᶜb_rim⁰),
         ),
     )
@@ -124,7 +124,7 @@ function set_p3_logλ!(
     end
     return nothing
 end
-function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2MP3, _)
+function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2M, _)
     (; ᶜlogλ) = p.precomputed
     (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
     cm2p = CAP.microphysics_2m_params(p.params)
@@ -306,7 +306,7 @@ end
 function set_precipitation_velocities!(
     Y,
     p,
-    microphysics_model::NonEquilibriumMicrophysics2MP3,
+    microphysics_model::NonEquilibriumMicrophysics2M,
     turbconv_model::PrognosticEDMFX,
 )
     (; ᶜwₗ, ᶜwᵢ, ᶜwnᵢ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ) = p.precomputed
@@ -412,7 +412,7 @@ function set_precipitation_velocities!(
     p3_ice = cm2p.ice
     use_aspect_ratio = true  # TODO: config option
     set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
-    ᶜq_icl⁰ = ᶜspecific_env_value(@name(q_icl), Y, p)
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
     ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
     ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
     ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
@@ -420,7 +420,7 @@ function set_precipitation_velocities!(
     # Environment P3 state + velocities
     ᶜstate_p3⁰ = @. lazy(
         CMP3.state_from_prognostic(p3_ice.scheme,
-            max(0, ᶜq_icl⁰), max(0, ᶜn_ice⁰),
+            max(0, ᶜq_ice⁰), max(0, ᶜn_ice⁰),
             max(0, ᶜq_rim⁰), max(0, ᶜb_rim⁰),
         ),
     )
@@ -448,9 +448,9 @@ function set_precipitation_velocities!(
         )
     end
 
-    # Grid-mean mass-weighted ice velocity = ρa·q_icl-weighted average
-    @. ᶜwᵢ = ᶜρa⁰ * ᶜq_icl⁰ * ᶜwᵢ⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_icl⁰)
+    # Grid-mean mass-weighted ice velocity = ρa·q_ice-weighted average
+    @. ᶜwᵢ = ᶜρa⁰ * ᶜq_ice⁰ * ᶜwᵢ⁰
+    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_ice⁰)
     for j in 1:n
         @. ᶜwᵢ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_ice * ᶜwᵢʲs.:($$j)
         @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_ice)
@@ -467,7 +467,7 @@ function set_precipitation_velocities!(
     @. ᶜwnᵢ = ifelse(ᶜρχ > FT(0), ᶜwnᵢ / ᶜρχ, FT(0))
 
     # contribution of env cloud ice advection to htot advection
-    @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_icl⁰ * ᶜwᵢ⁰ * (Iᵢ(thp, ᶜT⁰) + ᶜΦ)
+    @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_ice⁰ * ᶜwᵢ⁰ * (Iᵢ(thp, ᶜT⁰) + ᶜΦ)
 
     ###
     ### Rain (number)
@@ -553,7 +553,7 @@ function set_precipitation_velocities!(
     return nothing
 end
 function set_precipitation_velocities!(
-    Y, p, microphysics_model::NonEquilibriumMicrophysics2MP3, turbconv_model,
+    Y, p, microphysics_model::NonEquilibriumMicrophysics2M, turbconv_model,
 )
     ## liquid quantities (2M warm rain)
     (; ᶜwₗ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
@@ -694,7 +694,6 @@ coefficients, etc.) for the current state `Y`.
 | 0M       | grid-mean (± SGS quad) | EDMF-weighted    |
 | 1M       | grid-mean (± SGS quad) | EDMF-weighted    |
 | 2M       | grid-mean              | EDMF-weighted    |
-| 2MP3     | grid-mean (no EDMF)    | —                |
 
 **Non-EDMF path** computes microphysics on the grid-mean state, with an optional sum over
 SGS quadrature points (controlled by `p.atmos.sgs_quadrature`) to sample subgrid variability.
@@ -945,7 +944,7 @@ end
 
 
 function set_microphysics_tendency_cache!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, tm::PrognosticEDMFX,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     # When the substep callback owns the fill, skip the per-stage fill so the
     # explicit microphysics forcing stays constant across the step's RK stages.
@@ -953,7 +952,7 @@ function set_microphysics_tendency_cache!(
     return _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
 end
 function _fill_2m_tendency_cache_edmf!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, tm::PrognosticEDMFX,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     (; dt) = p
     # Substep-averaging mode (shared with the grid-mean fill), applied per subdomain.
@@ -1015,7 +1014,7 @@ function _fill_2m_tendency_cache_edmf!(
     ᶜn_rai⁰ = ᶜspecific_env_value(@name(n_rai), Y, p)
     ᶜq_lcl⁰ = ᶜspecific_env_value(@name(q_lcl), Y, p)
     ᶜq_rai⁰ = ᶜspecific_env_value(@name(q_rai), Y, p)
-    ᶜq_icl⁰ = ᶜspecific_env_value(@name(q_icl), Y, p)
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
     ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
     ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
     ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
@@ -1028,7 +1027,7 @@ function _fill_2m_tendency_cache_edmf!(
     @. ᶜmp_tendency⁰ = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
         ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
-        ᶜq_icl⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps,
+        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps,
     )
     # The mode's substep limiter + positivity floor replaces the standalone
     # warm-rain coupled-sink limiter here.
@@ -1038,13 +1037,13 @@ function _fill_2m_tendency_cache_edmf!(
     ᶜw⁰ = @. lazy(w_component(Geometry.WVector(ᶜu⁰)))
     @. ᶜmp_tendency⁰.dn_lcl_dt += aerosol_activation_sources(
         acp, seasalt_num, seasalt_mean_radius, sulfate_num, ᶜq_tot_nonneg⁰,
-        ᶜq_lcl⁰ + ᶜq_rai⁰, ᶜq_icl⁰, ᶜn_lcl⁰ + ᶜn_rai⁰,
+        ᶜq_lcl⁰ + ᶜq_rai⁰, ᶜq_ice⁰, ᶜn_lcl⁰ + ᶜn_rai⁰,
         ᶜρ⁰, ᶜw⁰, cm2p, thp, ᶜT⁰, ᶜp, dt, (pap,),
     )
     return nothing
 end
 function set_microphysics_tendency_cache!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2MP3, _,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, _,
 )
     # When the substep callback owns the fill, skip the per-stage fill so the
     # explicit microphysics forcing stays constant across the step's RK stages.
@@ -1052,7 +1051,7 @@ function set_microphysics_tendency_cache!(
     return _fill_2m_tendency_cache_gridmean!(Y, p, mp2m)
 end
 function _fill_2m_tendency_cache_gridmean!(
-    Y, p, mp2m::NonEquilibriumMicrophysics2MP3,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M,
 )
     (; dt) = p
     (; ᶜT, ᶜp, ᶜu, ᶜq_tot_nonneg, ᶜmp_tendency, ᶜlogλ) = p.precomputed
@@ -1113,7 +1112,7 @@ function _fill_2m_tendency_cache_gridmean!(
     ᶜw = @. lazy(w_component(Geometry.WVector(ᶜu)))
     @. ᶜmp_tendency.dn_lcl_dt += aerosol_activation_sources(
         acp, seasalt_num, seasalt_mean_radius, sulfate_num, ᶜq_tot_nonneg,
-        ᶜq_lcl + ᶜq_rai, ᶜq_icl, ᶜn_lcl + ᶜn_rai,
+        ᶜq_lcl + ᶜq_rai, ᶜq_ice, ᶜn_lcl + ᶜn_rai,
         Y.c.ρ, ᶜw, cm2p, thp, ᶜT, ᶜp, dt, (pap,),
     )
     return nothing
@@ -1203,7 +1202,7 @@ function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics1M)
     return nothing
 end
 
-function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2MP3)
+function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2M)
     (; surface_rain_flux, surface_frozen_precip_flux) = p.precomputed
     (; col_integrated_precip_energy_tendency) = p.precomputed
     (; ᶜwᵣ, ᶜwₗ, ᶜwᵢ, ᶜwₕhₜ) = p.precomputed

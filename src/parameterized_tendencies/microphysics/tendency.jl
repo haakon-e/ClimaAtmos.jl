@@ -152,7 +152,7 @@ end
 ##### 2-Moment + P3 Microphysics
 #####
 
-function microphysics_tendency!(Yₜ, Y, p, t, ::NonEquilibriumMicrophysics2MP3, _)
+function microphysics_tendency!(Yₜ, Y, p, t, ::NonEquilibriumMicrophysics2M, _)
     (; ᶜmp_tendency) = p.precomputed
     @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜmp_tendency.dq_lcl_dt
     @. Yₜ.c.ρn_lcl += Y.c.ρ * ᶜmp_tendency.dn_lcl_dt
@@ -166,7 +166,7 @@ function microphysics_tendency!(Yₜ, Y, p, t, ::NonEquilibriumMicrophysics2MP3,
 end
 
 function microphysics_tendency!(Yₜ, Y, p, t,
-    ::NonEquilibriumMicrophysics2MP3, turbconv_model::PrognosticEDMFX,
+    ::NonEquilibriumMicrophysics2M, turbconv_model::PrognosticEDMFX,
 )
     (; ᶜmp_tendencyʲs, ᶜmp_tendency⁰) = p.precomputed
 

@@ -146,25 +146,20 @@ end
 # - field_model_pairs: list of `(ρq_field_symbol, model_types)` — one typed
 #   implementation per pair, sharing a single dispatcher/registration. This lets
 #   a tracer name map to different state fields per scheme (e.g. cloud ice is
-#   `ρq_icl` in 1M but `ρq_ice` in 2M+P3).
+#   `ρq_icl` in 1M but `ρq_ice` in 2M).
 # - model_accessor: field of cache.atmos holding the model
 
-const MICROPHYSICS_MODELS = Union{
-    NonEquilibriumMicrophysics1M,
-    NonEquilibriumMicrophysics2M,
-    NonEquilibriumMicrophysics2MP3,
-}
-const BULK_ICE_MODELS =
+const MICROPHYSICS_MODELS =
     Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
 const MOISTURE_MODELS = MoistMicrophysics
 
 const TRACER_DIAGNOSTICS = [
     # (short_name, long_name, [(ρq_field, model_types), ...], model_accessor_field)
     ("clw", "Cloud Liquid Water", [(:ρq_lcl, MICROPHYSICS_MODELS)], :microphysics_model),
-    # Grid-mean cloud ice: `ρq_icl` for 1M/2M (bulk ice), `ρq_ice` for 2M+P3.
+    # Grid-mean cloud ice: `ρq_icl` for 1M (bulk ice), `ρq_ice` for 2M (P3).
     (
         "cli", "Cloud Ice",
-        [(:ρq_icl, BULK_ICE_MODELS), (:ρq_ice, NonEquilibriumMicrophysics2MP3)],
+        [(:ρq_icl, NonEquilibriumMicrophysics1M), (:ρq_ice, NonEquilibriumMicrophysics2M)],
         :microphysics_model,
     ),
     (
@@ -172,10 +167,10 @@ const TRACER_DIAGNOSTICS = [
         [(:ρq_rai, MICROPHYSICS_MODELS)],
         :microphysics_model,
     ),
-    # Snow exists only in 1M/2M bulk ice (2M+P3 has no `ρq_sno`).
+    # Snow exists only in 1M (2M's P3 ice has no separate `ρq_sno`).
     (
         "hussn", "Snow Specific Humidity",
-        [(:ρq_sno, BULK_ICE_MODELS)],
+        [(:ρq_sno, NonEquilibriumMicrophysics1M)],
         :microphysics_model,
     ),
     ("hus", "Specific Humidity", [(:ρq_tot, MOISTURE_MODELS)], :microphysics_model),

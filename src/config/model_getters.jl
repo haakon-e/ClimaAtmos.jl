@@ -17,13 +17,9 @@ function get_microphysics_model(parsed_args, params = nothing)
         n_substeps = parsed_args["microphysics_n_substeps"]
         tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
         NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
-    elseif model_name == "2MP3"
-        n_substeps = parsed_args["microphysics_n_substeps"]
-        tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
-        NonEquilibriumMicrophysics2MP3(; tendency_mode, n_substeps)
     else
         error(
-            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", "2M", or "2MP3".""",
+            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
         )
     end
 end
@@ -774,11 +770,11 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
     cloud_model = get_cloud_model(pa, params)
 
     fixed_terminal_velocity = pa["fixed_terminal_velocity"]
-    if fixed_terminal_velocity && microphysics_model isa
-       Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+    if fixed_terminal_velocity &&
+       microphysics_model isa NonEquilibriumMicrophysics2M
         @warn(
             "fixed_terminal_velocity is not implemented for \
-             NonEquilibriumMicrophysics2M/2MP3; two-moment / P3 sedimentation uses \
+             NonEquilibriumMicrophysics2M; two-moment / P3 sedimentation uses \
              diagnostic terminal velocities. Ignoring fixed_terminal_velocity.",
             maxlog = 1
         )

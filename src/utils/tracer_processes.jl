@@ -63,8 +63,8 @@ sgs_sedimentation_velocity_name(χ_name) =
 
 # Candidate lists fix a deterministic order (masses, then number
 # concentrations, then P3 rime quantities) for all process loops. `ρq_icl`
-# (1M/2M bulk ice) and `ρq_ice` (2M+P3 single unified ice mass) are mutually
-# exclusive: a given state has at most one of the two.
+# (1M bulk ice, paired with snow `ρq_sno`) and `ρq_ice` (2M single unified P3
+# ice mass) are mutually exclusive: a given state has at most one of the two.
 const gs_sedimenting_tracer_candidates = (
     @name(ρq_lcl),
     @name(ρq_icl),

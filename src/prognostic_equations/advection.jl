@@ -161,7 +161,9 @@ If the flow is not prescribed, this has no effect.
       + If `flow` is `nothing`, this has no effect.
 
   - `thermo_params`: The thermodynamic parameters, needed to compute surface air density.
+
   - `t`: The current time.
+
   - `ᶠu³`: The vertical velocity field.
 
 # Returns
@@ -375,11 +377,8 @@ function edmfx_sgs_vertical_advection_tendency!(
             @. ᶜχʲₜ += va
         end
 
-        if p.atmos.microphysics_model isa Union{
-            NonEquilibriumMicrophysics1M,
-            NonEquilibriumMicrophysics2M,
-            NonEquilibriumMicrophysics2MP3,
-        }
+        if p.atmos.microphysics_model isa
+           Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
             # TODO - add precipitation and cloud sedimentation in implicit solver/tendency with if/else
             # TODO - make it work for multiple updrafts
             if j > 1
@@ -428,9 +427,8 @@ function edmfx_sgs_vertical_advection_tendency!(
             end
         end
 
-        # Sedimentation of number concentrations for 2M/2M+P3 microphysics
-        if p.atmos.microphysics_model isa
-           Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+        # Sedimentation of number concentrations for 2M microphysics
+        if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
 
             # TODO - add precipitation and cloud sedimentation in implicit solver/tendency with if/else
             # TODO - make it work for multiple updrafts
