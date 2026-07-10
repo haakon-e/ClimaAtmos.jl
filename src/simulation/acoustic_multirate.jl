@@ -57,9 +57,10 @@ end
 """
     AcousticSubstepTendency(G, G_lim, vertical, ν_d, damping_form)
 
-Fast (sub-cycled) explicit tendency: the horizontal acoustic terms and the
-kinetic-energy gradients (and, for `ExplicitVertical`, the vertical acoustic
-terms), the divergence damping, and the frozen slow forcing `G`.
+Fast (sub-cycled) explicit tendency: the horizontal acoustic terms, the grid-mean
+momentum advection (kinetic-energy gradients and rotational momentum flux) (and,
+for `ExplicitVertical`, the vertical acoustic terms), the divergence damping, and
+the frozen slow forcing `G`.
 
 # Fields
 
@@ -85,6 +86,7 @@ function (f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)
     Yₜ_lim .= zero(eltype(Yₜ_lim))
     horizontal_acoustic_tendency!(Yₜ, Y, p, t)
     kinetic_energy_gradient_tendency!(Yₜ, Y, p, t)
+    rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
     if f.vertical isa ExplicitVertical
         implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     end
@@ -321,9 +323,10 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
 end
 
 # G = T_exp(u) - sub-cycled acoustic terms(u), evaluated and left in `G`/`G_lim`.
-# The sub-cycled terms are the horizontal acoustic tendency and the kinetic-energy
-# gradients, so `G` holds exactly the tendency not re-evaluated inside the
-# sub-cycle. Refreshes the cache `p` to be consistent with `u`.
+# The sub-cycled terms are the horizontal acoustic tendency and the grid-mean
+# momentum advection (kinetic-energy gradients and rotational momentum flux), so
+# `G` holds exactly the tendency not re-evaluated inside the sub-cycle. Refreshes
+# the cache `p` to be consistent with `u`.
 function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
     f.cache!(u, p, t)
     G .= zero(eltype(G))
@@ -332,6 +335,7 @@ function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
     A_buf .= zero(eltype(A_buf))
     horizontal_acoustic_tendency!(A_buf, u, p, t)
     kinetic_energy_gradient_tendency!(A_buf, u, p, t)
+    rotational_momentum_flux_tendency!(A_buf, u, p, t)
     G .-= A_buf
     return nothing
 end

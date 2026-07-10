@@ -97,8 +97,9 @@ end
 
 @testset "exact-split identity" begin
     # At the freeze state, the horizontal acoustic tendency plus the sub-cycled
-    # kinetic-energy gradient plus the frozen slow forcing reconstructs the full
-    # explicit tendency, for both vertical treatments.
+    # momentum advection (kinetic-energy gradient and rotational momentum flux)
+    # plus the frozen slow forcing reconstructs the full explicit tendency, for
+    # both vertical treatments.
     for vertical in ("implicit", "explicit")
         integ = box_integrator(; vertical, damping = 0.0)
         Y, p, t, f = integ.u, integ.p, integ.t, integ.cache.f
@@ -109,12 +110,13 @@ end
 
         G, G_lim, A_buf = zero(Y), zero(Y), zero(Y)
         CA.acoustic_slow_forcing!(G, G_lim, A_buf, f, Y, p, t)
-        Ah, B = zero(Y), zero(Y)
+        Ah, B, C = zero(Y), zero(Y), zero(Y)
         CA.horizontal_acoustic_tendency!(Ah, Y, p, t)
         CA.kinetic_energy_gradient_tendency!(B, Y, p, t)
+        CA.rotational_momentum_flux_tendency!(C, Y, p, t)
 
         recon = zero(Y)
-        @. recon = Ah + B + G
+        @. recon = Ah + B + C + G
         for name in (:ρ, :ρe_tot, :uₕ)
             @test parent(getproperty(recon.c, name)) ≈
                   parent(getproperty(T_exp.c, name))
