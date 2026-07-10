@@ -98,6 +98,9 @@ acoustic_substep_off_centering:
 acoustic_substep_newton_iters:
   help: "Number of Newton iterations of the forward-backward vertically-implicit solve. Only used by `acoustic_substep_scheme: forward_backward` [`1` (default)]."
   value: 1
+acoustic_substep_freeze_kv:
+  help: "Hold the vertical kinetic-energy gradient on `u₃` in the slow forcing instead of re-evaluating it inside the forward-backward sub-cycle. Only used by `acoustic_substep_scheme: forward_backward` [`false` (default)]."
+  value: false
 krylov_rtol:
   help: "Relative tolerance of the Krylov method (only for ClimaTimeSteppers.jl; only used if `use_krylov_method` is `true`)"
   value: 0.1

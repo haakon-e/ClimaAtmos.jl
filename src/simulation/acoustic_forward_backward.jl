@@ -24,13 +24,17 @@ Used as the inner algorithm of [`AcousticMultirate`](@ref) when
 
 `θ = (1 + β_off) / 2` is the off-centering weight of the vertically-implicit
 solve; `θ = 1` is backward Euler. `n_newton` is the number of Newton iterations
-of the vertically-implicit solve.
+of the vertically-implicit solve. When `freeze_kv` is `true`, the vertical
+kinetic-energy gradient on `u₃` is held in the slow forcing rather than
+re-evaluated in the sub-cycle.
 """
 struct AcousticForwardBackward{FT} <: CTS.TimeSteppingAlgorithm
     θ::FT
     n_newton::Int
+    freeze_kv::Bool
 end
-AcousticForwardBackward(θ) = AcousticForwardBackward(θ, 1)
+AcousticForwardBackward(θ, n_newton = 1) =
+    AcousticForwardBackward(θ, n_newton, false)
 
 """
     frozen_forcing(f)
@@ -61,6 +65,7 @@ struct AcousticFBCache{L, J, B, DSS, CS, CI, D, FT, S, U}
     ν_d::FT
     θ::FT
     n_newton::Int
+    freeze_kv::Bool
     A::B
     B_buf::B
     R::B
@@ -89,6 +94,7 @@ function CTS.init_cache(prob, alg::AcousticForwardBackward; dt, kwargs...)
         FT(fast_tend.ν_d),
         FT(alg.θ),
         alg.n_newton,
+        alg.freeze_kv,
         zero(u0),
         zero(u0),
         zero(u0),
@@ -120,7 +126,8 @@ function acoustic_fb_divergence_filter!(cache, Y, dtτ, ::FullDivergenceDamping)
 end
 
 function CTS.step_u!(integrator, cache::AcousticFBCache)
-    (; L_v, jac, G, dss!, constrain_state!, cache_imp!, θ, n_newton) = cache
+    (; L_v, jac, G, dss!, constrain_state!, cache_imp!, θ, n_newton, freeze_kv) =
+        cache
     A, B, R, ΔY, Y0 = cache.A, cache.B_buf, cache.R, cache.ΔY, cache.Y0
     Y = integrator.u
     p = integrator.p
@@ -147,10 +154,12 @@ function CTS.step_u!(integrator, cache::AcousticFBCache)
     # predictor, the frozen slow forcing, and the implicit predictor `A`. The
     # increment is assembled for every block; `uₕ` is then overridden to `A.c.uₕ`
     # (the implicit-diffusion predictor, zero for the restricted inner) so the
-    # frozen momentum forcing reaches `uₕ` only once, in S2.
+    # frozen momentum forcing reaches `uₕ` only once, in S2. When `freeze_kv`, the
+    # vertical kinetic-energy gradient is carried by the frozen forcing `G`
+    # instead, so it is not re-evaluated here.
     B .= zero(eltype(B))
     horizontal_acoustic_scalar_tendency!(B, Y, p, t)
-    kinetic_energy_gradient_u₃_tendency!(B, Y, p, t)
+    freeze_kv || kinetic_energy_gradient_u₃_tendency!(B, Y, p, t)
     @. R = B + G + A
     @. R.c.uₕ = A.c.uₕ
     @. Y += dtτ * R

@@ -332,7 +332,8 @@ function acoustic_inner_scheme(::Type{FT}, args) where {FT}
     )
     β_off = FT(args["acoustic_substep_off_centering"])
     n_newton = args["acoustic_substep_newton_iters"]
-    return AcousticForwardBackward((1 + β_off) / 2, n_newton)
+    freeze_kv = args["acoustic_substep_freeze_kv"]
+    return AcousticForwardBackward((1 + β_off) / 2, n_newton, freeze_kv)
 end
 
 # Resolve the acoustic-substepping divergence-damping form from its config value.

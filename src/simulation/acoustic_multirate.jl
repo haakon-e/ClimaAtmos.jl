@@ -230,15 +230,21 @@ end
 # G = T_exp(u) - sub-cycled acoustic terms(u), evaluated and left in `G`/`G_lim`.
 # The sub-cycled terms are the horizontal acoustic tendency and the kinetic-energy
 # gradients, so `G` holds exactly the tendency not re-evaluated inside the
-# sub-cycle. Refreshes the cache `p` to be consistent with `u`.
-function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
+# sub-cycle. Refreshes the cache `p` to be consistent with `u`. When
+# `freeze_kv_u₃`, the vertical kinetic-energy gradient is left in `G` (not
+# subtracted), so the sub-cycle carries it frozen rather than re-evaluated.
+function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t; freeze_kv_u₃ = false)
     f.cache!(u, p, t)
     G .= zero(eltype(G))
     G_lim .= zero(eltype(G_lim))
     f.T_exp_T_lim!(G, G_lim, u, p, t)
     A_buf .= zero(eltype(A_buf))
     horizontal_acoustic_tendency!(A_buf, u, p, t)
-    kinetic_energy_gradient_tendency!(A_buf, u, p, t)
+    if freeze_kv_u₃
+        kinetic_energy_gradient_uₕ_tendency!(A_buf, u, p, t)
+    else
+        kinetic_energy_gradient_tendency!(A_buf, u, p, t)
+    end
     G .-= A_buf
     return nothing
 end
@@ -268,7 +274,10 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
     ν_d = FT(alg.β_d) * c_ref^2 * FT(float(fast_dt))
     fast! = AcousticSubstepTendency(alg.vertical, ν_d, alg.damping_form)
     A_buf = zero(u0)
-    freeze!(G, G_lim, U, p, t) = acoustic_slow_forcing!(G, G_lim, A_buf, f, U, p, t)
+    freeze_kv_u₃ =
+        alg.inner_scheme isa AcousticForwardBackward && alg.inner_scheme.freeze_kv
+    freeze!(G, G_lim, U, p, t) =
+        acoustic_slow_forcing!(G, G_lim, A_buf, f, U, p, t; freeze_kv_u₃)
     implicit_split = alg.implicit_split && alg.vertical isa ImplicitVertical
     # In the inner/outer implicit split the inner implicit solve is restricted to
     # the vertical grid-mean acoustic block, so it factorizes the small
