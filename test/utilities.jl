@@ -271,8 +271,8 @@ end
         @. UVW(Geometry.UVector(ᶠu)) + UVW(Geometry.VVector(ᶠv)) + UVW(Geometry.WVector(ᶠw))
 
     # Compute strain rates
-    ᶜε .= CA.compute_strain_rate_center_vertical(Geometry.Covariant123Vector.(ᶠu))
-    ᶠε .= CA.compute_strain_rate_face_vertical(Geometry.Covariant123Vector.(ᶜu))
+    ᶜε .= CA.ᶜcompute_strain_rate_center_vertical(Geometry.Covariant123Vector.(ᶠu))
+    ᶠε .= CA.ᶠcompute_strain_rate_face_vertical(Geometry.Covariant123Vector.(ᶜu))
 
     # Symmetry checks: ε_ij = ε_ji (tensor is symmetric)
     @test ᶜε.components.data.:2 == ᶜε.components.data.:4  # ε₁₂ = ε₂₁
@@ -398,7 +398,7 @@ end
         get_spherical_test_velocities(cent_space, face_space, z_max; U₀ = U₀, W₀ = W₀)
 
     # Compute strain rate - returns a lazy field
-    ᶜstrain_rate = CA.compute_strain_rate_center_vertical(ᶠu)
+    ᶜstrain_rate = CA.ᶜcompute_strain_rate_center_vertical(ᶠu)
 
     # Materialize by computing Frobenius norm squared (as done in actual code)
     ᶜstrain_rate_norm = @. norm_sqr(ᶜstrain_rate)
@@ -437,7 +437,7 @@ end
     _, _, ᶠu = get_spherical_test_velocities(cent_space, face_space, z_max; U₀, W₀)
 
     # Compute strain rate
-    ᶜstrain_rate = CA.compute_strain_rate_center_vertical(ᶠu)
+    ᶜstrain_rate = CA.ᶜcompute_strain_rate_center_vertical(ᶠu)
     ᶜstrain_rate_norm = @. norm_sqr(ᶜstrain_rate)
 
     # 1. Should be finite everywhere (even on warped grid)
