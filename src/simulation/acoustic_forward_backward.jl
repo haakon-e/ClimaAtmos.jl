@@ -15,7 +15,7 @@ import ClimaTimeSteppers as CTS
 import LinearAlgebra
 
 """
-    AcousticForwardBackward(θ)
+    AcousticForwardBackward(θ, n_newton = 1)
 
 Inner sub-stepper for acoustic substepping: a forward-backward advance with an
 off-centered vertically-implicit solve and an end-of-sub-step divergence filter.
@@ -23,11 +23,14 @@ Used as the inner algorithm of [`AcousticMultirate`](@ref) when
 `acoustic_substep_scheme: forward_backward`.
 
 `θ = (1 + β_off) / 2` is the off-centering weight of the vertically-implicit
-solve; `θ = 1` is backward Euler.
+solve; `θ = 1` is backward Euler. `n_newton` is the number of Newton iterations
+of the vertically-implicit solve.
 """
 struct AcousticForwardBackward{FT} <: CTS.TimeSteppingAlgorithm
     θ::FT
+    n_newton::Int
 end
+AcousticForwardBackward(θ) = AcousticForwardBackward(θ, 1)
 
 """
     frozen_forcing(f)
@@ -57,10 +60,12 @@ struct AcousticFBCache{L, J, B, DSS, CS, CI, D, FT, S, U}
     damping_form::D
     ν_d::FT
     θ::FT
+    n_newton::Int
     A::B
     B_buf::B
     R::B
     ΔY::B
+    Y0::B
     ᶜδ::S
     ᶜu::U
 end
@@ -83,6 +88,8 @@ function CTS.init_cache(prob, alg::AcousticForwardBackward; dt, kwargs...)
         fast_tend.damping_form,
         FT(fast_tend.ν_d),
         FT(alg.θ),
+        alg.n_newton,
+        zero(u0),
         zero(u0),
         zero(u0),
         zero(u0),
@@ -113,8 +120,8 @@ function acoustic_fb_divergence_filter!(cache, Y, dtτ, ::FullDivergenceDamping)
 end
 
 function CTS.step_u!(integrator, cache::AcousticFBCache)
-    (; L_v, jac, G, dss!, constrain_state!, cache_imp!, θ) = cache
-    A, B, R, ΔY = cache.A, cache.B_buf, cache.R, cache.ΔY
+    (; L_v, jac, G, dss!, constrain_state!, cache_imp!, θ, n_newton) = cache
+    A, B, R, ΔY, Y0 = cache.A, cache.B_buf, cache.R, cache.ΔY, cache.Y0
     Y = integrator.u
     p = integrator.p
     t = integrator.t
@@ -148,14 +155,20 @@ function CTS.step_u!(integrator, cache::AcousticFBCache)
     @. R.c.uₕ = A.c.uₕ
     @. Y += dtτ * R
 
-    # S5. Off-centered vertical implicit solve, one Newton iteration.
-    cache_imp!(Y, p, t)
-    update_jacobian!(jac, Y, p, dtγ, t)
-    B .= zero(eltype(B))
-    L_v(B, Y, p, t)
-    @. R = dtγ * (A - B)
-    LinearAlgebra.ldiv!(ΔY, jac, R)
-    @. Y += ΔY
+    # S5. Off-centered vertical implicit solve, `n_newton` Newton iterations
+    # toward the θ-scheme root `Y − Y⁰ = θΔτ(L_v(Y) − L_v(Yⁿ))`, with `Y⁰` the
+    # predictor. At one iteration `Y = Y⁰` and the residual reduces to
+    # `θΔτ(A − B)`.
+    Y0 .= Y
+    for _ in 1:n_newton
+        cache_imp!(Y, p, t)
+        update_jacobian!(jac, Y, p, dtγ, t)
+        B .= zero(eltype(B))
+        L_v(B, Y, p, t)
+        @. R = (Y - Y0) + dtγ * (A - B)
+        LinearAlgebra.ldiv!(ΔY, jac, R)
+        @. Y += ΔY
+    end
 
     # S6. Time-adjusted divergence filter on uₕ, at the post-solve state.
     cache.ν_d > 0 && acoustic_fb_divergence_filter!(cache, Y, dtτ, cache.damping_form)

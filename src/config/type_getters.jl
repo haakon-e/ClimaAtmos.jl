@@ -331,7 +331,8 @@ function acoustic_inner_scheme(::Type{FT}, args) where {FT}
          apply_sem_quasimonotone_limiter",
     )
     β_off = FT(args["acoustic_substep_off_centering"])
-    return AcousticForwardBackward((1 + β_off) / 2)
+    n_newton = args["acoustic_substep_newton_iters"]
+    return AcousticForwardBackward((1 + β_off) / 2, n_newton)
 end
 
 # Resolve the acoustic-substepping divergence-damping form from its config value.

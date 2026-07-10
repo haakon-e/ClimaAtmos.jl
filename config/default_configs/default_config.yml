@@ -95,6 +95,9 @@ acoustic_substep_scheme:
 acoustic_substep_off_centering:
   help: "Off-centering weight beta_off in [0, 1] for the forward-backward vertically-implicit solve, theta = (1 + beta_off) / 2. Only used by `acoustic_substep_scheme: forward_backward` [`0.1` (default)]."
   value: 0.1
+acoustic_substep_newton_iters:
+  help: "Number of Newton iterations of the forward-backward vertically-implicit solve. Only used by `acoustic_substep_scheme: forward_backward` [`1` (default)]."
+  value: 1
 krylov_rtol:
   help: "Relative tolerance of the Krylov method (only for ClimaTimeSteppers.jl; only used if `use_krylov_method` is `true`)"
   value: 0.1
