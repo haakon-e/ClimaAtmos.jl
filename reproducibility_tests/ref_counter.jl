@@ -34,6 +34,10 @@
 #=
 382
 - Update RRTMGP.jl
+- Switch `ColumnInterpolatableField` from `Interpolations` to
+  `ClimaInterpolations`, so the hydrostatic pressure profile used to build
+  initial states can be evaluated on a GPU space. Results agree with the
+  previous implementation to floating-point rounding.
 
 381
 - EDMFX inversion reconstruction: harmonic-mean face interpolation of eddy
