@@ -142,7 +142,8 @@ end
 
 """
     AcousticMultirate(inner_alg, n_sub, vertical, outer_stages = 2, β_d = 0.0,
-        implicit_split = false, damping_form = FullDivergenceDamping())
+        implicit_split = false, damping_form = FullDivergenceDamping(),
+        inner_scheme = nothing)
 
 A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
 `docs/src/acoustic_substepping.md`.
@@ -150,7 +151,8 @@ A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
 # Fields
 
   - `inner_alg`: algorithm used for the acoustic sub-cycle (an `IMEXAlgorithm` for
-    `ImplicitVertical`, an explicit algorithm for `ExplicitVertical`).
+    `ImplicitVertical`, an explicit algorithm for `ExplicitVertical`). Also used
+    for the outer implicit half-step of the inner/outer split.
   - `n_sub`: sub-steps per outer step; `0` selects it from the acoustic CFL.
   - `vertical`: vertical-acoustic treatment.
   - `outer_stages`: order of the outer combination, `1` or `2`.
@@ -162,8 +164,10 @@ A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
     step. When `false`, the inner solve uses the full `implicit_tendency!`.
   - `damping_form`: divergence-damping form, `HorizontalDivergenceDamping` or
     `FullDivergenceDamping`.
+  - `inner_scheme`: inner sub-step scheme. `nothing` uses the IMEX-ARK `inner_alg`;
+    an [`AcousticForwardBackward`](@ref) uses the forward-backward inner sub-step.
 """
-struct AcousticMultirate{A, V, D} <: CTS.TimeSteppingAlgorithm
+struct AcousticMultirate{A, V, D, S} <: CTS.TimeSteppingAlgorithm
     inner_alg::A
     n_sub::Int
     vertical::V
@@ -171,6 +175,7 @@ struct AcousticMultirate{A, V, D} <: CTS.TimeSteppingAlgorithm
     β_d::Float64
     implicit_split::Bool
     damping_form::D
+    inner_scheme::S
 end
 AcousticMultirate(
     inner_alg,
@@ -187,6 +192,7 @@ AcousticMultirate(
     β_d,
     implicit_split,
     FullDivergenceDamping(),
+    nothing,
 )
 
 """
@@ -295,6 +301,16 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
         else
             nothing
         end
+    # The forward-backward inner sub-step calls `constrain_state!` explicitly and
+    # nulls `initialize_imp!` so the analytic EDMF SGS stage solve does not fire
+    # inside the acoustic sub-cycle; its SGS implicit terms are carried by the
+    # outer half-step. The IMEX inner keeps the default `constrain_state!` (a
+    # no-op inside the sub-cycle) and `f.initialize_imp!`.
+    is_forward_backward = alg.inner_scheme isa AcousticForwardBackward
+    inner_constrain_state! =
+        is_forward_backward ? f.constrain_state! : Returns(nothing)
+    inner_initialize_imp! =
+        is_forward_backward ? Returns(nothing) : f.initialize_imp!
     # The fast sub-cycle is a full `ClimaODEFunction`: the acoustic fast tendency
     # (with the frozen forcing added by the outer step), the restricted or full
     # implicit operator, and the reused implicit cache, limiter, and DSS.
@@ -305,7 +321,8 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
         cache_imp! = f.cache_imp!,
         lim! = f.lim!,
         dss! = f.dss!,
-        initialize_imp! = f.initialize_imp!,
+        constrain_state! = inner_constrain_state!,
+        initialize_imp! = inner_initialize_imp!,
     )
     # The outer implicit half-step solves the full implicit tendency minus the
     # inner subset, once per outer step. Its inner integrator and the sequencing
@@ -338,10 +355,14 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
     outer =
         alg.outer_stages == 1 ? CTS.LieSplitOuter(outer_complement) :
         CTS.TrapezoidalSplitOuter(outer_complement)
+    # The inner sub-cycle uses the forward-backward stepper when configured,
+    # otherwise the IMEX-ARK `inner_alg`. The outer implicit half-step always uses
+    # `inner_alg`.
+    inner_alg = is_forward_backward ? alg.inner_scheme : alg.inner_alg
     split_prob = CTS.SplitODEProblem(f_fast, freeze!, u0, prob.tspan, p)
     cts_cache = CTS.init_cache(
         split_prob,
-        CTS.Multirate(alg.inner_alg, outer);
+        CTS.Multirate(inner_alg, outer);
         dt,
         fast_dt,
     )
