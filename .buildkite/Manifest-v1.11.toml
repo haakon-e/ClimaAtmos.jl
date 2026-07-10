@@ -449,13 +449,14 @@ version = "1.1.1"
 
 [[deps.ClimaTimeSteppers]]
 deps = ["ClimaComms", "Krylov", "LinearAlgebra", "LinearOperators", "NVTX", "NullBroadcasts", "StaticArrays"]
-git-tree-sha1 = "dd199d43264dbbc2e9721998d56a7ae52fd2de4e"
+path = "/home/haakon/ClimaTimeSteppers-mri"
 uuid = "595c0a79-7f3d-439a-bc5a-b232dc3bde79"
 version = "0.10.3"
-weakdeps = ["BenchmarkTools", "CUDA", "OrderedCollections", "PrettyTables"]
+weakdeps = ["BenchmarkTools", "CUDA", "ClimaUtilities", "Dates", "OrderedCollections", "PrettyTables"]
 
     [deps.ClimaTimeSteppers.extensions]
     ClimaTimeSteppersBenchmarkToolsExt = ["CUDA", "BenchmarkTools", "OrderedCollections", "PrettyTables"]
+    ClimaTimeSteppersClimaUtilitiesExt = ["ClimaUtilities", "Dates"]
 
 [[deps.ClimaUtilities]]
 deps = ["Artifacts", "ClimaComms", "Dates"]

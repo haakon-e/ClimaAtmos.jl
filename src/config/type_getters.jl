@@ -202,7 +202,8 @@ function get_setup_type(parsed_args, thermo_params)
             thermo_params,
         )
     elseif ic_name in ("IsothermalProfile", "ConstantBuoyancyFrequencyProfile",
-        "DryDensityCurrentProfile", "RisingThermalBubbleProfile")
+        "DryDensityCurrentProfile", "RisingThermalBubbleProfile",
+        "InertiaGravityWaveProfile")
         return getproperty(Setups, Symbol(ic_name))()
     elseif ic_name == "MoistAdiabaticProfileEDMFX"
         return Setups.MoistAdiabaticProfileEDMFX(;
@@ -301,6 +302,7 @@ function ode_configuration(::Type{FT}, args) where {FT}
         β_d,
         args["acoustic_substep_implicit_split"],
         damping_form,
+        args["acoustic_outer_method"],
     )
 end
 

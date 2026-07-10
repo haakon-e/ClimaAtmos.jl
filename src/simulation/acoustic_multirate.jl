@@ -141,7 +141,8 @@ end
 
 """
     AcousticMultirate(inner_alg, n_sub, vertical, outer_stages = 2, β_d = 0.0,
-        implicit_split = false, damping_form = FullDivergenceDamping())
+        implicit_split = false, damping_form = FullDivergenceDamping(),
+        outer_method = "trapezoidal")
 
 A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
 `docs/src/acoustic_substepping.md`.
@@ -161,6 +162,11 @@ A multirate `TimeSteppingAlgorithm` that sub-cycles the acoustic modes. See
     step. When `false`, the inner solve uses the full `implicit_tendency!`.
   - `damping_form`: divergence-damping form, `HorizontalDivergenceDamping` or
     `FullDivergenceDamping`.
+  - `outer_method`: outer combination. `"trapezoidal"` (default) selects the
+    step-exchange family (order set by `outer_stages`). `"mri_erk22a"`,
+    `"mri_erk33a"`, `"mri_erk45a"` select the explicit-slow MRI-GARK outer of
+    order 2, 3, 4, with the acoustic dual slow forcing routed entirely through
+    the explicit path.
 """
 struct AcousticMultirate{A, V, D} <: CTS.TimeSteppingAlgorithm
     inner_alg::A
@@ -170,6 +176,7 @@ struct AcousticMultirate{A, V, D} <: CTS.TimeSteppingAlgorithm
     β_d::Float64
     implicit_split::Bool
     damping_form::D
+    outer_method::String
 end
 AcousticMultirate(
     inner_alg,
@@ -178,6 +185,7 @@ AcousticMultirate(
     outer_stages = 2,
     β_d = 0.0,
     implicit_split = false,
+    damping_form = FullDivergenceDamping(),
 ) = AcousticMultirate(
     inner_alg,
     n_sub,
@@ -185,7 +193,8 @@ AcousticMultirate(
     outer_stages,
     β_d,
     implicit_split,
-    FullDivergenceDamping(),
+    damping_form,
+    "trapezoidal",
 )
 
 """
@@ -247,6 +256,19 @@ function outer_half!(outer, u, p, t, halfdt)
     empty!(outer.tstops)
     CTS.step!(outer)
     u .= outer.u
+    return nothing
+end
+
+# Build the explicit-slow MRI-GARK outer method selected by `method`, with `m`
+# fast substeps per unit slow-abscissa interval. Returns `nothing` for the
+# step-exchange (Lie/Trapezoidal) family. Only the pure-explicit MRI-GARK
+# tableaux (Gamma = 0) are wired here; schemes with a slow-implicit part
+# (IMEX-MRI-GARK, MRI-SR) require the slow-implicit complement, a stated
+# extension not used by this driver.
+function acoustic_mri_outer(method, m)
+    method == "mri_erk22a" && return CTS.MRIGARK(CTS.MRI_GARK_ERK22a; m)
+    method == "mri_erk33a" && return CTS.MRIGARK(CTS.MRI_GARK_ERK33a; m)
+    method == "mri_erk45a" && return CTS.MRIGARK(CTS.MRI_GARK_ERK45a; m)
     return nothing
 end
 
@@ -320,6 +342,29 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
         else
             nothing
         end
+    # MRI outer: the acoustic dual slow forcing is wrapped as a slow
+    # `ClimaODEFunction` whose fused `T_exp_T_lim!` is `freeze!`. All slow forcing
+    # flows through the explicit path; the slow-implicit complement is not used.
+    # `m = n_sub` matches the fast substep count to the acoustic CFL.
+    mri_outer = acoustic_mri_outer(alg.outer_method, n_sub)
+    if !isnothing(mri_outer)
+        f_slow = CTS.ClimaODEFunction(;
+            T_exp_T_lim! = freeze!,
+            cache! = f.cache!,
+            cache_imp! = f.cache_imp!,
+            lim! = f.lim!,
+            dss! = f.dss!,
+            initialize_imp! = f.initialize_imp!,
+        )
+        split_prob = CTS.SplitODEProblem(f_fast, f_slow, u0, prob.tspan, p)
+        cts_cache = CTS.init_cache(
+            split_prob,
+            CTS.Multirate(alg.inner_alg, mri_outer);
+            dt,
+            fast_dt,
+        )
+        return AcousticMultirateCache(f, cts_cache)
+    end
     outer =
         alg.outer_stages == 1 ? CTS.LieSplitOuter(outer_complement) :
         CTS.TrapezoidalSplitOuter(outer_complement)

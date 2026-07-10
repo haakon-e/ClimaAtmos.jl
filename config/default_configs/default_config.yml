@@ -89,6 +89,9 @@ acoustic_substep_damping:
 acoustic_substep_implicit_split:
   help: "Solve the non-acoustic implicit terms once per outer step instead of every acoustic sub-step (inner/outer implicit split). Requires `acoustic_substep_vertical: implicit`."
   value: false
+acoustic_outer_method:
+  help: "Outer combination for acoustic substepping [`trapezoidal` (default): step-exchange outer of order `acoustic_substep_order`; `mri_erk22a`/`mri_erk33a`/`mri_erk45a`: explicit-slow MRI-GARK outer of order 2/3/4]."
+  value: "trapezoidal"
 krylov_rtol:
   help: "Relative tolerance of the Krylov method (only for ClimaTimeSteppers.jl; only used if `use_krylov_method` is `true`)"
   value: 0.1
