@@ -103,9 +103,10 @@ Compute the kinetic-energy-gradient contributions to the grid-mean momentum
 tendencies: the horizontal gradient of `K + Φ − Φ_r` on `uₕ` and the vertical
 gradient of `K` on `u₃`.
 
-The advective subset of the grid-mean momentum tendency with an
-acoustic-frequency signal, re-evaluated inside the acoustic sub-cycle rather than
-held in the frozen slow forcing. Its `uₕ` and `u₃` parts,
+The gradient-form subset of the grid-mean momentum advection, re-evaluated inside
+the acoustic sub-cycle rather than held in the frozen slow forcing. Its
+energy-conserving partner, the rotational momentum flux, is sub-cycled alongside
+it by [`rotational_momentum_flux_tendency!`](@ref). Its `uₕ` and `u₃` parts,
 [`kinetic_energy_gradient_uₕ_tendency!`](@ref) and
 [`kinetic_energy_gradient_u₃_tendency!`](@ref), are advanced separately by the
 forward-backward inner sub-stepper.
@@ -113,6 +114,47 @@ forward-backward inner sub-stepper.
 function kinetic_energy_gradient_tendency!(Yₜ, Y, p, t)
     kinetic_energy_gradient_uₕ_tendency!(Yₜ, Y, p, t)
     kinetic_energy_gradient_u₃_tendency!(Yₜ, Y, p, t)
+    return nothing
+end
+
+"""
+    rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
+
+Compute the rotational (vorticity and Coriolis) momentum-flux contributions to the
+grid-mean momentum tendencies: `-(ω × u)` on `uₕ` and `u₃`, split into the
+horizontal (`uₕ`) and vertical (`u₃`) covariant components.
+
+The rotational subset of the grid-mean momentum advection, re-evaluated inside the
+acoustic sub-cycle. It is the energy-conserving partner of the kinetic-energy
+gradient in `kinetic_energy_gradient_tendency!` and is sub-cycled together with it.
+The `uₕ` and `u₃` terms match the momentum flux in
+`explicit_vertical_advection_tendency!`.
+"""
+function rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
+    (; ᶜf³, ᶠf¹²) = p.core
+    (; ᶜu, ᶠu³) = p.precomputed
+    ᶜJ = Fields.local_geometry_field(Y.c).J
+    point_type = eltype(Fields.coordinate_field(Y.c))
+    ᶜω³ = p.scratch.ᶜtemp_CT3
+    ᶠω¹² = p.scratch.ᶠtemp_CT12
+    if point_type <: Geometry.Abstract3DPoint
+        @. ᶜω³ = wcurlₕ(Y.c.uₕ)
+    else
+        @. ᶜω³ = zero(ᶜω³)
+    end
+    @. ᶠω¹² = ᶠcurlᵥ(Y.c.uₕ)
+    @. ᶠω¹² += CT12(wcurlₕ(Y.f.u₃))
+    if isnothing(ᶠf¹²)
+        @. Yₜ.c.uₕ -=
+            ᶜinterp(ᶠω¹² × (ᶠinterp(Y.c.ρ * ᶜJ) * ᶠu³)) / (Y.c.ρ * ᶜJ) +
+            (ᶜf³ + ᶜω³) × CT12(ᶜu)
+        @. Yₜ.f.u₃ -= ᶠω¹² × ᶠinterp(CT12(ᶜu))
+    else
+        @. Yₜ.c.uₕ -=
+            ᶜinterp((ᶠf¹² + ᶠω¹²) × (ᶠinterp(Y.c.ρ * ᶜJ) * ᶠu³)) / (Y.c.ρ * ᶜJ) +
+            (ᶜf³ + ᶜω³) × CT12(ᶜu)
+        @. Yₜ.f.u₃ -= (ᶠf¹² + ᶠω¹²) × ᶠinterp(CT12(ᶜu))
+    end
     return nothing
 end
 

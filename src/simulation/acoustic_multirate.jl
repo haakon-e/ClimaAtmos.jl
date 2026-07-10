@@ -12,6 +12,7 @@
 
 import ClimaTimeSteppers as CTS
 import ClimaUtilities.TimeManager: ITime
+import Dates
 
 """
     ImplicitVertical()
@@ -66,9 +67,9 @@ end
 """
     AcousticSubstepTendency(vertical, ν_d, damping_form)
 
-Fast (sub-cycled) explicit tendency: the horizontal acoustic terms and the
-kinetic-energy gradients (and, for `ExplicitVertical`, the vertical acoustic
-terms) and the divergence damping.
+Fast (sub-cycled) explicit tendency: the horizontal acoustic terms, the grid-mean
+momentum advection (kinetic-energy gradients and rotational momentum flux) (and,
+for `ExplicitVertical`, the vertical acoustic terms) and the divergence damping.
 
 # Fields
 
@@ -91,6 +92,7 @@ function (f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)
     Yₜ_lim .= zero(eltype(Yₜ_lim))
     horizontal_acoustic_tendency!(Yₜ, Y, p, t)
     kinetic_energy_gradient_tendency!(Yₜ, Y, p, t)
+    rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
     if f.vertical isa ExplicitVertical
         implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     end
@@ -228,12 +230,12 @@ function auto_n_sub(dt, Δx, c_ref)
     return max(1, ceil(Int, float(dt) / safe_dt))
 end
 
-# Smallest sub-step count ≥ `n_min` for which `CTS.sub_timestep(dt, ·)` is exact.
+# Smallest sub-step count ≥ `n_min` for which `dt / ·` is exact.
 # Any count divides a floating-point `dt`; an `ITime` requires a divisor of its
 # nanosecond count, so round up to the next such divisor.
 exact_n_sub(dt, n_min) = n_min
 function exact_n_sub(dt::ITime, n_min)
-    dt_ns = CTS.refine_time(dt).counter
+    dt_ns = dt.counter * Dates.tons(dt.period)
     n = n_min
     while !iszero(rem(dt_ns, n))
         n += 1
@@ -242,9 +244,10 @@ function exact_n_sub(dt::ITime, n_min)
 end
 
 # G = T_exp(u) - sub-cycled acoustic terms(u), evaluated and left in `G`/`G_lim`.
-# The sub-cycled terms are the horizontal acoustic tendency and the kinetic-energy
-# gradients, so `G` holds exactly the tendency not re-evaluated inside the
-# sub-cycle. Refreshes the cache `p` to be consistent with `u`.
+# The sub-cycled terms are the horizontal acoustic tendency and the grid-mean
+# momentum advection (kinetic-energy gradients and rotational momentum flux), so
+# `G` holds exactly the tendency not re-evaluated inside the sub-cycle. Refreshes
+# the cache `p` to be consistent with `u`.
 function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
     f.cache!(u, p, t)
     G .= zero(eltype(G))
@@ -253,17 +256,18 @@ function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
     A_buf .= zero(eltype(A_buf))
     horizontal_acoustic_tendency!(A_buf, u, p, t)
     kinetic_energy_gradient_tendency!(A_buf, u, p, t)
+    rotational_momentum_flux_tendency!(A_buf, u, p, t)
     G .-= A_buf
     return nothing
 end
 
 # Advance the outer implicit complement by `halfdt` from the current `u`, in
-# place. The complement runs its own inner integrator in the nanosecond period
-# of the sub-step, so outer times are refined before assignment.
+# place. `ITime` arithmetic self-refines, so the outer time and half-step are
+# assigned directly.
 function outer_half!(outer, u, p, t, halfdt)
     outer.u .= u
-    outer.t = CTS.refine_time(t)
-    CTS.set_dt!(outer, CTS.refine_time(halfdt))
+    outer.t = t
+    CTS.set_dt!(outer, halfdt)
     empty!(outer.tstops)
     CTS.step!(outer)
     u .= outer.u
@@ -278,7 +282,7 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
     c_ref = FT(reference_sound_speed(p))
     requested_n_sub = alg.n_sub == 0 ? auto_n_sub(dt, Δx, c_ref) : alg.n_sub
     n_sub = exact_n_sub(dt, requested_n_sub)
-    fast_dt = CTS.sub_timestep(dt, n_sub)
+    fast_dt = dt / n_sub
     # Divergence-damping viscosity ν_d = β_d c_ref² fast_dt.
     ν_d = FT(alg.β_d) * c_ref^2 * FT(float(fast_dt))
     fast! = AcousticSubstepTendency(alg.vertical, ν_d, alg.damping_form)

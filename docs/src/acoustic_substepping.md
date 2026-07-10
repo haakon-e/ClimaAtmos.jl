@@ -21,9 +21,9 @@ The intended benefit is higher throughput in the convective gray zone (roughly o
 
 Per outer step the scheme:
 
-1. evaluates the slow forcing (the explicit tendency minus the horizontal acoustic terms and the kinetic-energy gradients) and freezes it,
+1. evaluates the slow forcing (the explicit tendency minus the horizontal acoustic terms and the grid-mean momentum advection) and freezes it,
 2. sub-cycles the acoustic system `n_sub` times.
-   Each sub-step advances the horizontal acoustic terms and the kinetic-energy gradients explicitly and the vertical acoustic terms implicitly (reusing the existing implicit solver), with the frozen slow forcing added.
+   Each sub-step advances the horizontal acoustic terms and the grid-mean momentum advection (the kinetic-energy gradients and the rotational momentum flux) explicitly and the vertical acoustic terms implicitly (reusing the existing implicit solver), with the frozen slow forcing added.
 
 A first- or second-order outer combination of the sub-cycles is available.
 
@@ -38,7 +38,11 @@ Holding these gradients in the frozen slow forcing would feed an acoustic-freque
 The scheme re-evaluates these gradients at every sub-step, so they follow the sub-cycled state and no longer act as a fixed periodic source.
 Re-evaluation leaves the executed sub-step tendency unchanged at the outer-step start, where the frozen forcing is sampled.
 
-The remaining resonant terms (the rotational momentum flux, upwind corrections, and frozen tracer/EDMF flux divergences) are weaker at the acoustic frequency and are held by divergence damping on the horizontal momentum.
+The kinetic-energy gradient and the rotational (vorticity and Coriolis) momentum flux together form the vector-invariant momentum advection ``(\omega \times u) + \nabla K``, which is energy-conserving as a whole but not term by term.
+Re-evaluating the gradient while freezing the rotational flux splits this pair across the sub-cycle and the frozen forcing, leaving a non-conservative residual that grows a spurious vertical mode; the growth rate scales with the flow shear and is negligible on weak-wind boxes but destabilizing on the sphere baroclinic jet.
+The scheme therefore sub-cycles the rotational momentum flux alongside the kinetic-energy gradient, so the sub-step momentum advection stays energy-conserving.
+
+The remaining resonant terms (upwind corrections and frozen tracer/EDMF flux divergences) are weaker at the acoustic frequency and are held by divergence damping on the horizontal momentum.
 The damping adds ``\nu_d \, \nabla_h(\delta)`` to ``u_h``, with the damped divergence ``\delta`` selected by `acoustic_substep_damping_form`:
 
 | Form | Damped divergence ``\delta`` |
