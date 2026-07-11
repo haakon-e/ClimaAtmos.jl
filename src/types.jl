@@ -27,7 +27,7 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
     """
     n_substeps_quad::Int = 1
 end
-@kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
+@kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode, RS} <:
               AbstractMicrophysicsModel
     # Provisional 2M+P3 default; production mode is unsettled. Any RosenbrockAverage preset is selectable via microphysics_averaging_mode.
     """
@@ -38,6 +38,12 @@ end
     number of bulk-tendency substeps for the mode's implicit averaging
     """
     n_substeps::Int = 1
+    """
+    liquid-ice collision rates source: `nothing` for the quadrature path, or a
+    `BMT.P3CollisionVariantA`/`P3CollisionVariantC`/`P3CollisionHybrid` selector
+    for a table-backed path. Selects which `P3IceTables` the cache builds.
+    """
+    p3_rates_source::RS = nothing
 end
 
 const NonEquilibriumMicrophysics = Union{

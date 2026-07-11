@@ -251,6 +251,9 @@ quadrature_order:
 microphysics_averaging_mode:
   help: "Bulk-tendency averaging mode. 1-moment: [`instantaneous`, `linearized` (default), `rosenbrock`, `rosenbrock_exact`]. 2-moment + P3: [`manual` (default, also selected by the `linearized` default), `donor`, `coupled`, `exact`]."
   value: "linearized"
+microphysics_p3_rates_source:
+  help: "2-moment + P3 liquid-ice collision rates source [`quadrature` (default), `table_a`, `table_c`, `table_hybrid`]. Table paths build a `P3IceTables` at cache init; `quadrature` builds none and keeps the Gauss-Legendre path."
+  value: "quadrature"
 microphysics_n_substeps:
   help: "Number of susbteps for time averaging bulk microphysics tendencies without subgrid-scale quadrature. Default: 3"
   value: 3

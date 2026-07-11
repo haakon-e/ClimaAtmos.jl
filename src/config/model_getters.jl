@@ -16,7 +16,8 @@ function get_microphysics_model(parsed_args, params = nothing)
     elseif model_name == "2M"
         n_substeps = get(parsed_args, "microphysics_n_substeps", 1)
         tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
-        NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
+        p3_rates_source = get_p3_rates_source_2m(parsed_args)
+        NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps, p3_rates_source)
     else
         error(
             """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
@@ -80,6 +81,36 @@ function get_microphysics_tendency_mode_2m(parsed_args)
             """Unknown microphysics_averaging_mode `$mode_name` for 2M/2M+P3 \
             microphysics. Expected: "manual" (default), "donor", "coupled", \
             or "exact".""",
+        )
+    end
+end
+
+"""
+    get_p3_rates_source_2m(parsed_args)
+
+Map the `microphysics_p3_rates_source` config string to the liquid-ice collision
+rates source stored on `NonEquilibriumMicrophysics2M`: `"quadrature"` (default,
+`nothing`) keeps the Gauss-Legendre quadrature path; `"table_a"`, `"table_c"`,
+and `"table_hybrid"` select the `BMT.P3CollisionVariantA`, `P3CollisionVariantC`,
+and `P3CollisionHybrid` table paths, which drive the `P3IceTables` build at cache
+init. The hybrid threshold defaults to `1`.
+"""
+function get_p3_rates_source_2m(parsed_args)
+    BMT = CM.BulkMicrophysicsTendencies
+    source_name = get(parsed_args, "microphysics_p3_rates_source", "quadrature")
+    if source_name == "quadrature"
+        nothing
+    elseif source_name == "table_a"
+        BMT.P3CollisionVariantA()
+    elseif source_name == "table_c"
+        BMT.P3CollisionVariantC()
+    elseif source_name == "table_hybrid"
+        BMT.P3CollisionHybrid(1)
+    else
+        error(
+            """Unknown microphysics_p3_rates_source `$source_name` for 2M+P3 \
+            microphysics. Expected: "quadrature" (default), "table_a", \
+            "table_c", or "table_hybrid".""",
         )
     end
 end
