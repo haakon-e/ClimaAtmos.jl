@@ -410,7 +410,6 @@ function set_precipitation_velocities!(
     # each subdomain's / the environment's P3 state via the regularised
     # `state_from_prognostic` (clamps F_rim/ρ_rim, avoids 0/0 for unrimed ice).
     p3_ice = cm2p.ice
-    use_aspect_ratio = true  # TODO: config option
     set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
     ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
     ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
@@ -425,8 +424,8 @@ function set_precipitation_velocities!(
         ),
     )
     args⁰ = (p3_ice.terminal_velocity, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰)
-    @. ᶜwnᵢ⁰ = CMP3.ice_terminal_velocity_number_weighted(args⁰...; use_aspect_ratio)
-    @. ᶜwᵢ⁰ = CMP3.ice_terminal_velocity_mass_weighted(args⁰...; use_aspect_ratio)
+    @. ᶜwnᵢ⁰ = CMP3.ice_terminal_velocity_number_weighted(args⁰...; quad = p3_ice.quad)
+    @. ᶜwᵢ⁰ = CMP3.ice_terminal_velocity_mass_weighted(args⁰...; quad = p3_ice.quad)
 
     # Per-subdomain P3 state + velocities
     for j in 1:n
@@ -440,11 +439,11 @@ function set_precipitation_velocities!(
         )
         @. ᶜwᵢʲs.:($$j) = CMP3.ice_terminal_velocity_mass_weighted(
             p3_ice.terminal_velocity, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j);
-            use_aspect_ratio,
+            quad = p3_ice.quad,
         )
         @. ᶜwnᵢʲs.:($$j) = CMP3.ice_terminal_velocity_number_weighted(
             p3_ice.terminal_velocity, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j);
-            use_aspect_ratio,
+            quad = p3_ice.quad,
         )
     end
 
@@ -602,15 +601,14 @@ function set_precipitation_velocities!(
     # NaN `ρ_rim` would otherwise poison `logλ` and the velocities.
     (; ᶜlogλ, ᶜwnᵢ) = p.precomputed
     set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
-    use_aspect_ratio = true  # TODO: Make a config option
     ᶜstate_p3 = @. lazy(
         CMP3.state_from_prognostic(p3_ice.scheme,
             max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
         ),
     )
     args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
-    @. ᶜwnᵢ = CMP3.ice_terminal_velocity_number_weighted(args...; use_aspect_ratio)
-    @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; use_aspect_ratio)
+    @. ᶜwnᵢ = CMP3.ice_terminal_velocity_number_weighted(args...; quad = p3_ice.quad)
+    @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; quad = p3_ice.quad)
 
     # compute their contributions to energy and total water advection
     @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
