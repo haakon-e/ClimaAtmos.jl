@@ -1048,7 +1048,7 @@ NVTX.@annotate function _fill_2m_tendency_cache_edmf!(
             ᶜρʲs.:($$j), ᶜTʲs.:($$j), ᶜq_tot_nonnegʲs.:($$j),
             ᶜYʲ.q_lcl, ᶜYʲ.n_lcl, ᶜYʲ.q_rai, ᶜYʲ.n_rai,
             ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
-            ᶜlogλʲs.:($$j), dt, mp2m.n_substeps; p3_tables,
+            ᶜlogλʲs.:($$j), dt, mp2m.n_substeps, p3_tables,
         )
         # Aerosol activation
         ᶜwʲ = @. lazy(max(0, w_component(Geometry.WVector(ᶜuʲs.:($$j)))))
@@ -1080,7 +1080,7 @@ NVTX.@annotate function _fill_2m_tendency_cache_edmf!(
     @. ᶜmp_tendency⁰ = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
         ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
-        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps; p3_tables,
+        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps, p3_tables,
     )
     # The mode's substep limiter + positivity floor replaces the standalone
     # warm-rain coupled-sink limiter here.
@@ -1140,7 +1140,7 @@ NVTX.@annotate function _fill_2m_tendency_cache_gridmean!(
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
         ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
-        dt, mp2m.n_substeps; p3_tables,
+        dt, mp2m.n_substeps, p3_tables,
     )
 
     # Aerosol activation source for the droplet number, mirroring the EDMF
