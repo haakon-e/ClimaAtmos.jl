@@ -193,7 +193,6 @@ function precomputed_quantities(Y, atmos)
     MP23_NT = @NamedTuple{
         dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
         dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
-        dn_lcl_activation_dt::FT,
     }
 
     if atmos.microphysics_model isa EquilibriumMicrophysics0M
