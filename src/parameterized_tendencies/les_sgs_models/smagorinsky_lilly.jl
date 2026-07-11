@@ -90,7 +90,7 @@ function set_smagorinsky_lilly_precomputed_quantities!(Y, p, model)
     if is_smagorinsky_UVW_coupled(model)
         ᶜL_h = ᶜL_v = @. lazy(c_smag * cbrt(Δx * Δy * ᶜΔz) * ᶜfb)
     else
-        ᶜL_h = @. lazy(c_smag * Δx)
+        ᶜL_h = @. lazy(c_smag * Δx * ᶜfb)
         ᶜL_v = @. lazy(c_smag * ᶜΔz * ᶜfb)
     end
 
