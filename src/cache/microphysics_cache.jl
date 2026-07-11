@@ -7,6 +7,7 @@ import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.Microphysics2M as CM2
 import CloudMicrophysics.P3Scheme as CMP3
 import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
+import CloudMicrophysics.Quadrature as CMQuad
 
 import Thermodynamics as TD
 import ClimaCore.Operators as Operators
@@ -941,6 +942,59 @@ end
 ###
 
 
+"""
+    build_p3_ice_tables(Y, atmos, params)
+
+Build the `P3IceTables` container backing the table-based 2M+P3 collision path,
+or return `nothing` for the quadrature path. Called once at cache init, the
+RRTMGP-analog of `radiation_model_cache`. The tables are built at the run's
+`FT = eltype(params)` from the 2M+P3 parameters and adapted to the run device,
+so they enter the microphysics broadcast as a device-resident leaf.
+"""
+function build_p3_ice_tables(Y, atmos, params)
+    mp2m = atmos.microphysics_model
+    mp2m isa NonEquilibriumMicrophysics2M || return nothing
+    source = mp2m.p3_rates_source
+    isnothing(source) && return nothing
+    cm2p = CAP.microphysics_2m_params(params)
+    ice = cm2p.ice
+    isnothing(ice) && return nothing
+
+    FT = eltype(params)
+    p3, vel = ice.scheme, ice.terminal_velocity
+    aps = cm2p.warm_rain.air_properties
+    psd_c, psd_r = ice.cloud_pdf, ice.rain_pdf
+
+    rate_tables = CMP3.build_p3_lookup_tables(p3, vel, aps)
+    coll_tables, inner_tables, mode =
+        _p3_collision_tables(source, p3, vel, aps, psd_c, psd_r, FT)
+    quad = CMQuad.GaussLegendre(FT, 8)
+    tables = BMT.P3IceTables(rate_tables, coll_tables, inner_tables, quad, mode)
+    return Adapt.adapt(ClimaComms.array_type(Y.c), tables)
+end
+
+_p3_collision_tables(
+    ::BMT.P3CollisionVariantA, p3, vel, aps, psd_c, psd_r, ::Type{FT},
+) where {FT} = (
+    CMP3.build_p3_collision_tables(p3, vel, aps, psd_c, psd_r),
+    nothing,
+    BMT.P3CollisionVariantA(),
+)
+_p3_collision_tables(
+    ::BMT.P3CollisionVariantC, p3, vel, aps, psd_c, psd_r, ::Type{FT},
+) where {FT} = (
+    nothing,
+    CMP3.build_p3_collision_inner_tables(p3, vel, aps, psd_c, psd_r),
+    BMT.P3CollisionVariantC(),
+)
+_p3_collision_tables(
+    mode::BMT.P3CollisionHybrid, p3, vel, aps, psd_c, psd_r, ::Type{FT},
+) where {FT} = (
+    CMP3.build_p3_collision_tables(p3, vel, aps, psd_c, psd_r),
+    CMP3.build_p3_collision_inner_tables(p3, vel, aps, psd_c, psd_r),
+    BMT.P3CollisionHybrid(FT(mode.θ)),
+)
+
 function set_microphysics_tendency_cache!(
     Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
@@ -949,12 +1003,13 @@ function set_microphysics_tendency_cache!(
     p.atmos.microphysics_substep_callback && return nothing
     return _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
 end
-function _fill_2m_tendency_cache_edmf!(
+NVTX.@annotate function _fill_2m_tendency_cache_edmf!(
     Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     (; dt) = p
     # Substep-averaging mode (shared with the grid-mean fill), applied per subdomain.
     mode = mp2m.tendency_mode
+    p3_tables = p.p3_ice_tables
     thp = CAP.thermodynamics_params(p.params)
     cm1p = CAP.microphysics_1m_params(p.params)
     cm2p = CAP.microphysics_2m_params(p.params)
@@ -993,7 +1048,7 @@ function _fill_2m_tendency_cache_edmf!(
             ᶜρʲs.:($$j), ᶜTʲs.:($$j), ᶜq_tot_nonnegʲs.:($$j),
             ᶜYʲ.q_lcl, ᶜYʲ.n_lcl, ᶜYʲ.q_rai, ᶜYʲ.n_rai,
             ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
-            ᶜlogλʲs.:($$j), dt, mp2m.n_substeps,
+            ᶜlogλʲs.:($$j), dt, mp2m.n_substeps; p3_tables,
         )
         # Aerosol activation
         ᶜwʲ = @. lazy(max(0, w_component(Geometry.WVector(ᶜuʲs.:($$j)))))
@@ -1025,7 +1080,7 @@ function _fill_2m_tendency_cache_edmf!(
     @. ᶜmp_tendency⁰ = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
         ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
-        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps,
+        ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰, dt, mp2m.n_substeps; p3_tables,
     )
     # The mode's substep limiter + positivity floor replaces the standalone
     # warm-rain coupled-sink limiter here.
@@ -1048,7 +1103,7 @@ function set_microphysics_tendency_cache!(
     p.atmos.microphysics_substep_callback && return nothing
     return _fill_2m_tendency_cache_gridmean!(Y, p, mp2m)
 end
-function _fill_2m_tendency_cache_gridmean!(
+NVTX.@annotate function _fill_2m_tendency_cache_gridmean!(
     Y, p, mp2m::NonEquilibriumMicrophysics2M,
 )
     (; dt) = p
@@ -1057,6 +1112,7 @@ function _fill_2m_tendency_cache_gridmean!(
     # below specializes on the concrete mode (function barrier). `n_substeps` is
     # stored on the model, not the mode.
     mode = mp2m.tendency_mode
+    p3_tables = p.p3_ice_tables
 
     # get thermodynamics and microphysics params
     cm2p = CAP.microphysics_2m_params(p.params)
@@ -1084,7 +1140,7 @@ function _fill_2m_tendency_cache_gridmean!(
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
         mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
         ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
-        dt, mp2m.n_substeps,
+        dt, mp2m.n_substeps; p3_tables,
     )
 
     # Aerosol activation source for the droplet number, mirroring the EDMF

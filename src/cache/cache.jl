@@ -18,6 +18,7 @@ struct AtmosCache{
     NETFLUXSFC,
     SSV,
     CONSCHECK,
+    P3TAB,
 }
     """
     Timestep of the simulation (in seconds). This is also used by callbacks and tendencies
@@ -68,6 +69,9 @@ struct AtmosCache{
 
     """Conservation check for prognostic surface temperature"""
     conservation_check::CONSCHECK
+
+    """Table-backed 2M+P3 liquid-ice collision tables (`P3IceTables`), or `nothing` for the quadrature path"""
+    p3_ice_tables::P3TAB
 end
 
 # Allow cache to be moved on the CPU. Used by ClimaCoupler to save checkpoints
@@ -168,6 +172,7 @@ function build_cache(
     scratch = temporary_quantities(Y, atmos)
 
     precomputed = precomputed_quantities(Y, atmos)
+    p3_ice_tables = build_p3_ice_tables(Y, atmos, params)
     precomputing_arguments = (;
         atmos,
         core,
@@ -178,6 +183,7 @@ function build_cache(
         dt,
         conservation_check,
         external_forcing,
+        p3_ice_tables,
     )
 
     # When flux_scheme is nothing, the surface conditions are entirely
@@ -222,6 +228,7 @@ function build_cache(
         net_energy_flux_sfc,
         steady_state_velocity,
         conservation_check,
+        p3_ice_tables,
     )
 
     return AtmosCache{map(typeof, args)...}(args...)
