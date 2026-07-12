@@ -254,6 +254,18 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
         @. Y.c.ρn_ice = max(FT(0), Y.c.ρn_ice)
         @. Y.c.ρq_rim = max(FT(0), Y.c.ρq_rim)
         @. Y.c.ρb_rim = max(FT(0), Y.c.ρb_rim)
+        # Rime is a sub-partition of the ice: bound the rime mass by the ice
+        # mass, and zero both rime moments where there is no ice mass or number.
+        @. Y.c.ρq_rim = ifelse(
+            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
+            min(Y.c.ρq_rim, Y.c.ρq_ice),
+            FT(0),
+        )
+        @. Y.c.ρb_rim = ifelse(
+            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
+            Y.c.ρb_rim,
+            FT(0),
+        )
         @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl = max(FT(0), Y.c.ρq_icl)
