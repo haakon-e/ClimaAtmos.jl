@@ -140,6 +140,22 @@ function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2M, _)
     return nothing
 end
 
+# Number- and mass-weighted mean P3 ice terminal velocity: the quadrature
+# integral when `p3_tables === nothing`, else the table lookup on
+# `p3_tables.rate_tables`.
+@inline _p3_ice_velocity_number_weighted(p3_tables, vel, ρₐ, state, logλ, quad) =
+    p3_tables === nothing ?
+    CMP3.ice_terminal_velocity_number_weighted(vel, ρₐ, state, logλ; quad) :
+    CMP3.ice_terminal_velocity_number_weighted(
+        p3_tables.rate_tables, state, logλ, ρₐ,
+    )
+@inline _p3_ice_velocity_mass_weighted(p3_tables, vel, ρₐ, state, logλ, quad) =
+    p3_tables === nothing ?
+    CMP3.ice_terminal_velocity_mass_weighted(vel, ρₐ, state, logλ; quad) :
+    CMP3.ice_terminal_velocity_mass_weighted(
+        p3_tables.rate_tables, state, logλ, ρₐ,
+    )
+
 function set_precipitation_velocities!(
     Y,
     p,
@@ -411,6 +427,7 @@ function set_precipitation_velocities!(
     # each subdomain's / the environment's P3 state via the regularised
     # `state_from_prognostic` (clamps F_rim/ρ_rim, avoids 0/0 for unrimed ice).
     p3_ice = cm2p.ice
+    p3_tables = p.p3_ice_tables
     set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
     ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
     ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
@@ -424,9 +441,14 @@ function set_precipitation_velocities!(
             max(0, ᶜq_rim⁰), max(0, ᶜb_rim⁰),
         ),
     )
-    args⁰ = (p3_ice.terminal_velocity, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰)
-    @. ᶜwnᵢ⁰ = CMP3.ice_terminal_velocity_number_weighted(args⁰...; quad = p3_ice.quad)
-    @. ᶜwᵢ⁰ = CMP3.ice_terminal_velocity_mass_weighted(args⁰...; quad = p3_ice.quad)
+    vel = p3_ice.terminal_velocity
+    quad = p3_ice.quad
+    @. ᶜwnᵢ⁰ = _p3_ice_velocity_number_weighted(
+        p3_tables, vel, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰, quad,
+    )
+    @. ᶜwᵢ⁰ = _p3_ice_velocity_mass_weighted(
+        p3_tables, vel, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰, quad,
+    )
 
     # Per-subdomain P3 state + velocities
     for j in 1:n
@@ -438,13 +460,11 @@ function set_precipitation_velocities!(
                 max(0, ᶜYʲ.q_rim), max(0, ᶜYʲ.b_rim),
             ),
         )
-        @. ᶜwᵢʲs.:($$j) = CMP3.ice_terminal_velocity_mass_weighted(
-            p3_ice.terminal_velocity, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j);
-            quad = p3_ice.quad,
+        @. ᶜwᵢʲs.:($$j) = _p3_ice_velocity_mass_weighted(
+            p3_tables, vel, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j), quad,
         )
-        @. ᶜwnᵢʲs.:($$j) = CMP3.ice_terminal_velocity_number_weighted(
-            p3_ice.terminal_velocity, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j);
-            quad = p3_ice.quad,
+        @. ᶜwnᵢʲs.:($$j) = _p3_ice_velocity_number_weighted(
+            p3_tables, vel, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j), quad,
         )
     end
 
@@ -595,6 +615,7 @@ function set_precipitation_velocities!(
 
     # P3 ice params from unified container
     p3_ice = cm2p.ice
+    p3_tables = p.p3_ice_tables
 
     # Refresh the P3 slope `ᶜlogλ` from the current `Y`, then build the P3 state
     # via the regularised `state_from_prognostic`, which clamps F_rim/ρ_rim and
@@ -607,9 +628,14 @@ function set_precipitation_velocities!(
             max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
         ),
     )
-    args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
-    @. ᶜwnᵢ = CMP3.ice_terminal_velocity_number_weighted(args...; quad = p3_ice.quad)
-    @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; quad = p3_ice.quad)
+    vel = p3_ice.terminal_velocity
+    quad = p3_ice.quad
+    @. ᶜwnᵢ = _p3_ice_velocity_number_weighted(
+        p3_tables, vel, ρ, ᶜstate_p3, ᶜlogλ, quad,
+    )
+    @. ᶜwᵢ = _p3_ice_velocity_mass_weighted(
+        p3_tables, vel, ρ, ᶜstate_p3, ᶜlogλ, quad,
+    )
 
     # compute their contributions to energy and total water advection
     @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
