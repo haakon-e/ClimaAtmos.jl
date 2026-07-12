@@ -222,7 +222,7 @@ dt_save_state_to_disk:
   help: "Time between saving the state to disk. Examples: [`10secs`, `1hours`, `1months`, `Inf` (do not save, default)]"
   value: "Inf"
 microphysics_model:
-  help: "Microphysics model [`dry` (default), `0M`, `1M`, `2M`, `2MP3`]"
+  help: "Microphysics model [`dry` (default), `0M`, `1M`, `2M`]. `2M` is two-moment warm rain with P3 ice."
   value: "dry"
 divergence_damping_factor:
   help: "Divergence damping factor"
@@ -266,14 +266,20 @@ sgs_distribution:
 quadrature_order:
   help: "Quadrature order for SGS integration (1-5). Higher orders are more accurate but slower. Default: 3"
   value: 3
+microphysics_averaging_mode:
+  help: "Bulk-tendency averaging mode. 1-moment: [`instantaneous`, `linearized` (default), `rosenbrock`, `rosenbrock_exact`]. 2-moment + P3: [`manual` (default, also selected by the `linearized` default), `donor`, `coupled`, `exact`]."
+  value: "linearized"
 microphysics_n_substeps:
   help: "Number of susbteps for time averaging bulk microphysics tendencies without subgrid-scale quadrature. Default: 3"
   value: 3
 microphysics_n_substeps_quadrature:
   help: "Number of susbteps for time averaging bulk microphysics tendencies with subgrid-scale quadrature. Default: 2"
   value: 2
+microphysics_substep_callback:
+  help: "Fill the 2M microphysics tendency cache once per step (in a callback) instead of once per RK stage, so the IMEX loop sees a constant substep-averaged explicit forcing. Default: false"
+  value: false
 fixed_terminal_velocity:
-  help: "Use fixed terminal velocities for microphysics tracers [`true` (default), `false`]"
+  help: "Use fixed terminal velocities for microphysics tracers [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true
 cloud_liquid_formation:
   help: "Cloud liquid formation option for 1M microphysics [`CloudLiquidFormation` (default), ~]"

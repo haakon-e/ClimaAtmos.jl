@@ -11,14 +11,75 @@ function get_microphysics_model(parsed_args, params = nothing)
     elseif model_name == "1M"
         n_substeps = parsed_args["microphysics_n_substeps"]
         n_substeps_quad = parsed_args["microphysics_n_substeps_quadrature"]
-        NonEquilibriumMicrophysics1M(; n_substeps, n_substeps_quad)
+        tendency_mode = get_microphysics_tendency_mode_1m(parsed_args)
+        NonEquilibriumMicrophysics1M(; tendency_mode, n_substeps, n_substeps_quad)
     elseif model_name == "2M"
-        NonEquilibriumMicrophysics2M()
-    elseif model_name == "2MP3"
-        NonEquilibriumMicrophysics2MP3()
+        n_substeps = get(parsed_args, "microphysics_n_substeps", 1)
+        tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
+        NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
     else
         error(
-            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", "2M", or "2MP3".""",
+            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
+        )
+    end
+end
+
+"""
+    get_microphysics_tendency_mode_1m(parsed_args)
+
+Map the `microphysics_averaging_mode` config string to the corresponding
+1-moment bulk-tendency averaging mode from
+`CloudMicrophysics.BulkMicrophysicsTendencies`. `n_substeps` is threaded
+separately as a call-site argument to `bulk_microphysics_tendencies`, not
+carried by the mode.
+"""
+function get_microphysics_tendency_mode_1m(parsed_args)
+    BMT = CM.BulkMicrophysicsTendencies
+    mode_name = parsed_args["microphysics_averaging_mode"]
+    if mode_name == "instantaneous"
+        BMT.Instantaneous()
+    elseif mode_name == "linearized"
+        BMT.LinearizedAverage()
+    elseif mode_name == "rosenbrock"
+        BMT.rosenbrock_donor()
+    elseif mode_name == "rosenbrock_exact"
+        BMT.rosenbrock_exact()
+    else
+        error(
+            """Unknown microphysics_averaging_mode `$mode_name`. \
+            Expected: "instantaneous", "linearized", "rosenbrock", or "rosenbrock_exact".""",
+        )
+    end
+end
+
+"""
+    get_microphysics_tendency_mode_2m(parsed_args)
+
+Map the `microphysics_averaging_mode` config string to the corresponding
+2-moment (+P3) `RosenbrockAverage` preset from
+`CloudMicrophysics.BulkMicrophysicsTendencies`: `"manual"` (`rosenbrock_manual()`),
+`"donor"` (`rosenbrock_donor()`), `"coupled"` (`rosenbrock_coupled()`), and
+`"exact"` (`rosenbrock_exact()`). An unset key and the shared `"linearized"`
+default both resolve to the provisional `rosenbrock_manual()` default.
+`n_substeps` is threaded separately as a call-site argument, not carried by the
+mode.
+"""
+function get_microphysics_tendency_mode_2m(parsed_args)
+    BMT = CM.BulkMicrophysicsTendencies
+    mode_name = get(parsed_args, "microphysics_averaging_mode", "manual")
+    if mode_name in ("manual", "linearized")
+        BMT.rosenbrock_manual()
+    elseif mode_name == "donor"
+        BMT.rosenbrock_donor()
+    elseif mode_name == "coupled"
+        BMT.rosenbrock_coupled()
+    elseif mode_name == "exact"
+        BMT.rosenbrock_exact()
+    else
+        error(
+            """Unknown microphysics_averaging_mode `$mode_name` for 2M/2M+P3 \
+            microphysics. Expected: "manual" (default), "donor", "coupled", \
+            or "exact".""",
         )
     end
 end
@@ -713,8 +774,20 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
 
     cloud_model = get_cloud_model(pa, params)
 
+    fixed_terminal_velocity = pa["fixed_terminal_velocity"]
+    if fixed_terminal_velocity &&
+       microphysics_model isa NonEquilibriumMicrophysics2M
+        @warn(
+            "fixed_terminal_velocity is not implemented for \
+             NonEquilibriumMicrophysics2M; two-moment / P3 sedimentation uses \
+             diagnostic terminal velocities. Ignoring fixed_terminal_velocity.",
+            maxlog = 1
+        )
+        fixed_terminal_velocity = false
+    end
+
     terminal_velocity_mode =
-        pa["fixed_terminal_velocity"] ?
+        fixed_terminal_velocity ?
         FixedTerminalVelocity{FT}(
             CAP.fixed_cloud_liquid_terminal_velocity(params),
             CAP.fixed_cloud_ice_terminal_velocity(params),
@@ -723,12 +796,25 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
         ) : DiagnosticTerminalVelocity()
 
     implicit_microphysics = pa["implicit_microphysics"]
+    # The 2M+P3 bulk tendency is a substep-averaged explicit forcing (filled per
+    # timestep/stage and held constant within the IMEX solve), so an implicit
+    # IMEX split would add no microphysics-reaction term to the Jacobian. Reject
+    # it explicitly rather than producing an illusory "implicit" configuration;
+    # implicit substepping, if wanted, lives inside the averaging mode (CM).
+    if implicit_microphysics && microphysics_model isa NonEquilibriumMicrophysics2M
+        error(
+            "`implicit_microphysics = true` is not supported for 2-moment (P3) \
+            microphysics: its substep-averaged tendency is an explicit per-step \
+            forcing. Set `implicit_microphysics: false`.",
+        )
+    end
 
     return AtmosWater(;
         microphysics_model,
         cloud_model,
         microphysics_tendency_timestepping = implicit_microphysics ? Implicit() :
                                              Explicit(),
+        microphysics_substep_callback = pa["microphysics_substep_callback"],
         tracer_nonnegativity_method = get_tracer_nonnegativity_method(pa),
         sgs_quadrature,
         terminal_velocity_mode,

@@ -6,31 +6,48 @@ import Dates
 import ClimaParams as CP
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import LazyArtifacts
+import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
 
 abstract type AbstractMicrophysicsModel end
 
 struct DryModel <: AbstractMicrophysicsModel end
 struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
-struct NonEquilibriumMicrophysics1M <: AbstractMicrophysicsModel
-    n_substeps::Int  # number of microphysics substeps
-    n_substeps_quad::Int  # number of microphysics substeps with sgs quadrature
-    function NonEquilibriumMicrophysics1M(; n_substeps = 1, n_substeps_quad = 1)
-        return new(n_substeps, n_substeps_quad)
-    end
+@kwdef struct NonEquilibriumMicrophysics1M{TM <: BMT.TendencyMode} <:
+              AbstractMicrophysicsModel
+    """
+    method for computing the bulk microphysics tendencies
+    """
+    tendency_mode::TM = BMT.LinearizedAverage()
+    """
+    number of bulk-tendency substeps for the mode's implicit averaging
+    """
+    n_substeps::Int = 1
+    """
+    number of bulk-tendency substeps on the SGS-quadrature path
+    """
+    n_substeps_quad::Int = 1
 end
-struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
-struct NonEquilibriumMicrophysics2MP3 <: AbstractMicrophysicsModel end
+@kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
+              AbstractMicrophysicsModel
+    # Provisional 2M+P3 default; production mode is unsettled. Any RosenbrockAverage preset is selectable via microphysics_averaging_mode.
+    """
+    method for computing the bulk microphysics tendencies
+    """
+    tendency_mode::TM = BMT.rosenbrock_manual()
+    """
+    number of bulk-tendency substeps for the mode's implicit averaging
+    """
+    n_substeps::Int = 1
+end
 
 const NonEquilibriumMicrophysics = Union{
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
-    NonEquilibriumMicrophysics2MP3,
 }
 const MoistMicrophysics = Union{
     EquilibriumMicrophysics0M,
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
-    NonEquilibriumMicrophysics2MP3,
 }
 
 """
@@ -365,9 +382,13 @@ sponge = ViscousSponge(Float32; zd = 20_000, κ₂ = 1e6)
 ```
 """
 @kwdef struct ViscousSponge{FT} <: SpongeModel
-    "Lower damping height, in meters"
+    """
+    Lower damping height, in meters
+    """
     zd::FT
-    "Damping coefficient, in m²/s²"
+    """
+    Damping coefficient, in m²/s²
+    """
     κ₂::FT
 end
 
@@ -421,13 +442,21 @@ sponge = RayleighSponge(Float32; zd = 20_000)
 ```
 """
 @kwdef struct RayleighSponge{FT} <: SpongeModel
-    "Lower damping height, in meters"
+    """
+    Lower damping height, in meters
+    """
     zd::FT
-    "Damping coefficient for horizontal velocity, by default 0 (no damping)"
+    """
+    Damping coefficient for horizontal velocity, by default 0 (no damping)
+    """
     α_uₕ::FT = 0
-    "Damping coefficient for vertical velocity, by default 1 (full damping)"
+    """
+    Damping coefficient for vertical velocity, by default 1 (full damping)
+    """
     α_w::FT = 1
-    "Damping coefficient for tracer variables, by default 0 (no damping)"
+    """
+    Damping coefficient for tracer variables, by default 0 (no damping)
+    """
     α_tracer::FT = 0
 end
 
@@ -615,6 +644,7 @@ Create a PrognosticEDMFX model with the specified number of updrafts, TKE config
   - `n_updrafts::Int`: Number of updraft subdomains
 
   - `prognostic_tke::Bool`: Whether to use prognostic TKE (true) or diagnostic TKE (false)
+
   - `area_fraction`: "Small" area fraction threshold, is the `a_half` argument in `sgs_weight_function`
 
       + Note: Float type is inferred from this value
@@ -666,7 +696,9 @@ Base.broadcastable(x::AbstractSGSamplingType) = tuple(x)
 Base.broadcastable(x::AbstractTendencyModel) = tuple(x)
 
 @kwdef struct RadiationDYCOMS{FT}
-    "Large-scale divergence"
+    """
+    Large-scale divergence
+    """
     divergence::FT = 3.75e-6
     alpha_z::FT = 1.0
     kappa::FT = 85.0
@@ -747,20 +779,30 @@ struct HardMinimumBlending <: AbstractScaleBlendingMethod end
 Base.broadcastable(x::AbstractScaleBlendingMethod) = tuple(x)
 
 struct AtmosNumerics{EN_UP, TR_UP, ED_UP, SG_UP, ED_TR_UP, TDC, RR, LIM, DM, HD}
-    """Enable specific upwinding schemes for specific equations"""
+    """
+    Enable specific upwinding schemes for specific equations
+    """
     energy_q_tot_upwinding::EN_UP
     tracer_upwinding::TR_UP
     edmfx_mse_q_tot_upwinding::ED_UP
     edmfx_sgsflux_upwinding::SG_UP
     edmfx_tracer_upwinding::ED_TR_UP
-    """Add NaNs to certain equations to track down problems"""
+    """
+    Add NaNs to certain equations to track down problems
+    """
     test_dycore_consistency::TDC
-    """Whether the simulation is reproducible when restarting from a restart file"""
+    """
+    Whether the simulation is reproducible when restarting from a restart file
+    """
     reproducible_restart::RR
     limiter::LIM
-    """Timestepping mode for diffusion: Explicit() or Implicit()"""
+    """
+    Timestepping mode for diffusion: Explicit() or Implicit()
+    """
     diff_mode::DM
-    """Hyperdiffusion model: nothing or Hyperdiffusion()"""
+    """
+    Hyperdiffusion model: nothing or Hyperdiffusion()
+    """
     hyperdiff::HD
 end
 Base.broadcastable(x::AtmosNumerics) = tuple(x)
@@ -892,6 +934,11 @@ Groups moisture and microphysics-related models and types.
     microphysics_model::MM = DryModel()
     cloud_model::CM = QuadratureCloud()
     microphysics_tendency_timestepping::MTTS = nothing
+    # Fill the 2M microphysics tendency cache once per step (in a callback)
+    # instead of once per RK stage, so the IMEX loop sees a constant
+    # (substep-averaged) explicit forcing. Bool is concrete, so no new type
+    # parameter is needed.
+    microphysics_substep_callback::Bool = false
     tracer_nonnegativity_method::TNM = nothing
     sgs_quadrature::SQ = nothing
     terminal_velocity_mode::TVM = DiagnosticTerminalVelocity()
@@ -1006,7 +1053,9 @@ struct AtmosModel{W, SCM, R, TC, PF, GW, VD, SP, SU, NU, CM}
     numerics::NU
     chemistry::CM
 
-    """Whether to apply surface flux tendency (independent of surface conditions)"""
+    """
+    Whether to apply surface flux tendency (independent of surface conditions)
+    """
     disable_surface_flux_tendency::Bool
 end
 
@@ -1128,7 +1177,7 @@ The default AtmosModel provides:
 
 ## AtmosWater
 
-  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M(), NonEquilibriumMicrophysics2MP3()
+  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M()
   - `cloud_model`: GridScaleCloud(), QuadratureCloud()
   - `microphysics_tendency_timestepping`: Explicit(), Implicit()
   - `sgs_quadrature`: nothing or SGSQuadrature (subgrid-scale quadrature for microphysics tendencies)

@@ -55,3 +55,32 @@ import ClimaAtmos as CA
         FT,
     )
 end
+
+@testset "2M+P3 bulk-tendency averaging mode is config-selectable" begin
+    pa(m) =
+        CA.AtmosConfig(
+            Dict(
+                "microphysics_model" => "2M",
+                "microphysics_averaging_mode" => m,
+                "microphysics_n_substeps" => 5,
+            ),
+            job_id = "test_2m_avg_$(m)",
+        ).parsed_args
+    BMT = CA.BMT
+    # global default `linearized` and the explicit `manual` both map to the
+    # provisional `rosenbrock_manual` preset for 2M+P3
+    for m in ("linearized", "manual")
+        model = CA.get_microphysics_model(pa(m))
+        @test model.tendency_mode == BMT.rosenbrock_manual()
+        @test model.n_substeps == 5
+    end
+    # each explicit preset string selects its `RosenbrockAverage` configuration
+    @test CA.get_microphysics_model(pa("donor")).tendency_mode == BMT.rosenbrock_donor()
+    @test CA.get_microphysics_model(pa("coupled")).tendency_mode ==
+          BMT.rosenbrock_coupled()
+    @test CA.get_microphysics_model(pa("exact")).tendency_mode == BMT.rosenbrock_exact()
+    # unknown / 1-moment-only strings are rejected for 2M+P3
+    @test_throws ErrorException CA.get_microphysics_model(pa("instantaneous"))
+    @test_throws ErrorException CA.get_microphysics_model(pa("rosenbrock"))
+    @test_throws ErrorException CA.get_microphysics_model(pa("substepped"))
+end

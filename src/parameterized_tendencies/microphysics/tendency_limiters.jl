@@ -199,7 +199,13 @@ end
         dq_rai_dt = mp_tendency.dq_rai_dt * f_rai,
         dn_rai_dt = mp_tendency.dn_rai_dt * f_rai,
         dq_ice_dt = mp_tendency.dq_ice_dt,
+        dn_ice_dt = mp_tendency.dn_ice_dt,
         dq_rim_dt = mp_tendency.dq_rim_dt,
         db_rim_dt = mp_tendency.db_rim_dt,
     )
 end
+
+# The 2M+P3 saturation-adjustment averaging is a `RosenbrockAverage` preset of
+# `CloudMicrophysics.bulk_microphysics_tendencies`. The per-cell limiters
+# (`coupled_sink_limit_factor`, `apply_2m_tendency_limits!`) support the
+# per-RK-stage EDMF path.
