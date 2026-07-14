@@ -61,7 +61,8 @@ function ClimaAtmosParameters(
     microphysics_0m_params = CM.Parameters.Microphysics0MParams(toml_dict)
     microphysics_1m_params =
         microphys_1m_parameters(toml_dict; microphysics_1m_options...)
-    microphysics_2m_params = microphys_2m_parameters(toml_dict)
+    microphysics_2m_params =
+        microphys_2m_parameters(toml_dict; microphysics_2m_options(microphysics_model)...)
 
     # When a microphysics model is supplied, only keep the parameter sets it
     # actually uses; nullify the rest to save memory.
@@ -198,6 +199,16 @@ microphys_2m_parameters(::Type{FT}; options_kwargs...) where {FT <: AbstractFloa
 
 microphys_2m_parameters(toml_dict::CP.ParamDict; options_kwargs...) =
     CM.Parameters.Microphysics2MParams(toml_dict; with_ice = true, options_kwargs...)
+
+# P3 feature selectors threaded to `microphys_2m_parameters` from the model. An
+# absent model (parameters built without a microphysics model) keeps the CM
+# defaults (dry, two-moment, single category).
+microphysics_2m_options(microphysics_model::NonEquilibriumMicrophysics2M) = (;
+    moments = p3_moments(microphysics_model),
+    liquid = p3_liquid(microphysics_model),
+    n_categories = p3_n_categories(microphysics_model),
+)
+microphysics_2m_options(_) = (;)
 
 function vert_diff_parameters(toml_dict)
     name_map = (; :C_E => :C_E, :H_diffusion => :H, :D_0_diffusion => :D₀)

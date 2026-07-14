@@ -16,7 +16,12 @@ function get_microphysics_model(parsed_args, params = nothing)
     elseif model_name == "2M"
         n_substeps = get(parsed_args, "microphysics_n_substeps", 1)
         tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
-        NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
+        moments = Symbol(get(parsed_args, "p3_moments", "two_moment"))
+        liquid = Symbol(get(parsed_args, "p3_liquid_fraction", "none"))
+        n_categories = get(parsed_args, "p3_n_categories", 1)
+        NonEquilibriumMicrophysics2M(;
+            tendency_mode, n_substeps, moments, liquid, n_categories,
+        )
     else
         error(
             """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",

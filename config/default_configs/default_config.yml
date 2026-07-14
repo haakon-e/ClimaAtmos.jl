@@ -260,6 +260,15 @@ microphysics_n_substeps_quadrature:
 microphysics_substep_callback:
   help: "Fill the 2M microphysics tendency cache once per step (in a callback) instead of once per RK stage, so the IMEX loop sees a constant substep-averaged explicit forcing. Default: false"
   value: false
+p3_moments:
+  help: "P3 ice moment closure for 2M+P3 microphysics [`two_moment` (default), `three_moment`]. Three-moment ice adds the prognostic reflectivity moment."
+  value: "two_moment"
+p3_liquid_fraction:
+  help: "P3 predicted-liquid-fraction treatment for 2M+P3 microphysics [`none` (default), `predicted`]. Predicted liquid fraction adds the prognostic liquid-on-ice mass."
+  value: "none"
+p3_n_categories:
+  help: "Number of free P3 ice categories for 2M+P3 microphysics [`1` (default) through `4`]."
+  value: 1
 fixed_terminal_velocity:
   help: "Use fixed terminal velocities for microphysics tracers [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true

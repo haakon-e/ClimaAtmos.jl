@@ -27,17 +27,64 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
     """
     n_substeps_quad::Int = 1
 end
-@kwdef struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
-              AbstractMicrophysicsModel
-    # Provisional 2M+P3 default; production mode is unsettled. Any RosenbrockAverage preset is selectable via microphysics_averaging_mode.
-    """
-    method for computing the bulk microphysics tendencies
-    """
-    tendency_mode::TM = BMT.rosenbrock_manual()
-    """
-    number of bulk-tendency substeps for the mode's implicit averaging
-    """
-    n_substeps::Int = 1
+# The P3 feature selectors are type parameters (moment closure `MOM` and liquid
+# treatment `LIQ` as `Symbol`s, category count `NCAT` as `Int`) so the
+# per-configuration prognostic-field set, tendency-field set, and process
+# dispatch resolve at compile time. This keeps the prognostic-state construction
+# type-stable (ClimaCore requires a concrete field eltype).
+struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode, MOM, LIQ, NCAT} <:
+       AbstractMicrophysicsModel
+    "method for computing the bulk microphysics tendencies"
+    tendency_mode::TM
+    "number of bulk-tendency substeps for the mode's implicit averaging"
+    n_substeps::Int
+end
+"""
+    NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps, moments, liquid, n_categories)
+
+Two-moment warm rain with P3 ice. The P3 feature selectors `moments`
+(`:two_moment` or `:three_moment`), `liquid` (`:none` or `:predicted`), and
+`n_categories` (`1` through `4`) are threaded to
+`CMP.Microphysics2MParams(FT; moments, liquid, n_categories)` at parameter
+construction and carried as type parameters. The default selects the dry,
+two-moment, single-category scheme.
+
+The predicted-liquid-fraction and multi-category configurations require the exact
+(ForwardDiff) Rosenbrock Jacobian; `rosenbrock_manual()` is unsupported there and
+throws at construction. The provisional `tendency_mode` default is
+`rosenbrock_manual()`.
+"""
+function NonEquilibriumMicrophysics2M(;
+    tendency_mode = BMT.rosenbrock_manual(),
+    n_substeps::Int = 1,
+    moments::Symbol = :two_moment,
+    liquid::Symbol = :none,
+    n_categories::Int = 1,
+)
+    moments in (:two_moment, :three_moment) ||
+        throw(ArgumentError("`moments` must be :two_moment or :three_moment, got $moments"))
+    liquid in (:none, :predicted) ||
+        throw(ArgumentError("`liquid` must be :none or :predicted, got $liquid"))
+    1 <= n_categories <= 4 ||
+        throw(ArgumentError("`n_categories` must be in 1:4, got $n_categories"))
+    requires_exact = liquid === :predicted || n_categories > 1
+    if requires_exact &&
+       tendency_mode isa BMT.RosenbrockAverage &&
+       tendency_mode.jacobian isa BMT.ManualJacobian
+        throw(
+            ArgumentError(
+                "2M+P3 predicted liquid fraction and n_categories > 1 require the exact Jacobian; use BMT.rosenbrock_exact() (rosenbrock_manual() is unsupported)",
+            ),
+        )
+    end
+    return NonEquilibriumMicrophysics2M{
+        typeof(tendency_mode),
+        moments,
+        liquid,
+        n_categories,
+    }(
+        tendency_mode, n_substeps,
+    )
 end
 
 const NonEquilibriumMicrophysics = Union{
@@ -49,6 +96,48 @@ const MoistMicrophysics = Union{
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
 }
+
+# P3 feature queries for the 2M+P3 model, read from the type parameters so every
+# branch on them constant-folds.
+p3_moments(::NonEquilibriumMicrophysics2M{TM, MOM}) where {TM, MOM} = MOM
+p3_liquid(::NonEquilibriumMicrophysics2M{TM, MOM, LIQ}) where {TM, MOM, LIQ} = LIQ
+p3_n_categories(
+    ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, NCAT},
+) where {TM, MOM, LIQ, NCAT} =
+    NCAT
+p3_predicts_liquid(m::NonEquilibriumMicrophysics2M) = p3_liquid(m) === :predicted
+p3_three_moment(m::NonEquilibriumMicrophysics2M) = p3_moments(m) === :three_moment
+p3_has_features(m::NonEquilibriumMicrophysics2M) =
+    p3_predicts_liquid(m) || p3_three_moment(m) || p3_n_categories(m) > 1
+
+# Per-category P3 ice tendency field names in the canonical CM order. `j`
+# `nothing` for the single-category unsuffixed layout, else the `_j` suffix.
+function p3_cat_tendency_names(m::NonEquilibriumMicrophysics2M, j)
+    suf(base) = isnothing(j) ? Symbol(base, :_dt) : Symbol(base, :_, j, :_dt)
+    base = (suf(:dq_ice), suf(:dn_ice), suf(:dq_rim), suf(:db_rim))
+    liq = p3_predicts_liquid(m) ? (suf(:dq_liq_on_ice),) : ()
+    zm = p3_three_moment(m) ? (suf(:dz_ice),) : ()
+    return (base..., liq..., zm...)
+end
+
+# Full 2M+P3 bulk-tendency field names for the configuration, matching the
+# `NamedTuple` returned by `BMT.bulk_microphysics_tendencies`.
+function p3_tendency_field_names(m::NonEquilibriumMicrophysics2M)
+    warm = (:dq_lcl_dt, :dn_lcl_dt, :dq_rai_dt, :dn_rai_dt)
+    ncat = p3_n_categories(m)
+    ice =
+        ncat == 1 ? p3_cat_tendency_names(m, nothing) :
+        reduce(1:ncat; init = ()) do acc, j
+            (acc..., p3_cat_tendency_names(m, j)...)
+        end
+    return (warm..., ice..., :dn_lcl_activation_dt)
+end
+
+# `NamedTuple` element type of the 2M+P3 tendency cache for the configuration.
+function p3_tendency_nt_type(::Type{FT}, m::NonEquilibriumMicrophysics2M) where {FT}
+    names = p3_tendency_field_names(m)
+    return NamedTuple{names, NTuple{length(names), FT}}
+end
 
 """
     TracerNonnegativityMethod
@@ -644,7 +733,6 @@ Create a PrognosticEDMFX model with the specified number of updrafts, TKE config
   - `n_updrafts::Int`: Number of updraft subdomains
 
   - `prognostic_tke::Bool`: Whether to use prognostic TKE (true) or diagnostic TKE (false)
-
   - `area_fraction`: "Small" area fraction threshold, is the `a_half` argument in `sgs_weight_function`
 
       + Note: Float type is inferred from this value
@@ -1273,6 +1361,20 @@ function AtmosModel(; kwargs...)
         get(atmos_model_kwargs, :disable_surface_flux_tendency, false)
 
     prescribed_flow = get(atmos_model_kwargs, :prescribed_flow, nothing)
+
+    # The 2M+P3 SGS/updraft paths are wired for the default dry, two-moment,
+    # single-category configuration only. Predicted liquid fraction,
+    # three-moment ice, and n_categories > 1 are supported with prognostic-EDMF
+    # turbulence unsupported and rejected here.
+    if water.microphysics_model isa NonEquilibriumMicrophysics2M &&
+       p3_has_features(water.microphysics_model) &&
+       turbconv.turbconv_model isa PrognosticEDMFX
+        throw(
+            ArgumentError(
+                "2M+P3 feature configurations (predicted liquid fraction, three-moment ice, or n_categories > 1) are not wired for PrognosticEDMFX; use a non-EDMF (e.g. SmagorinskyLilly) configuration",
+            ),
+        )
+    end
 
     return AtmosModel{
         typeof(water),
