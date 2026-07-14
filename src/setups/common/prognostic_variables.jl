@@ -66,11 +66,30 @@ moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics1M) = (;
     ρq_lcl = ρ * physical_state.q_liq,
     ρq_icl = ρ * physical_state.q_ice,
 )
-moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2M) = (;
-    ρq_tot = ρ * physical_state.q_tot,
-    ρq_lcl = ρ * physical_state.q_liq,
-    ρq_ice = ρ * physical_state.q_ice,
-)
+# 2M+P3: the frozen-core ice mass `ρq_ice` is a moisture variable. Under
+# `n_categories > 1` it splits into per-category `ρq_ice_1..ρq_ice_N`; the
+# single-category layout keeps the unsuffixed `ρq_ice`. The per-configuration
+# field set is built through type-parameter dispatch so the prognostic-state
+# NamedTuple type is inferred concretely.
+function moisture_variables(ρ, physical_state, m::NonEquilibriumMicrophysics2M)
+    warm = (;
+        ρq_tot = ρ * physical_state.q_tot,
+        ρq_lcl = ρ * physical_state.q_liq,
+    )
+    return (; warm..., _p3_ice_mass_variables(ρ, physical_state, m)...)
+end
+
+_p3_ice_mass_variables(
+    ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 1},
+) where {TM, MOM, LIQ} = (; ρq_ice = ρ * ps.q_ice)
+_p3_ice_mass_variables(ρ, ps, m::NonEquilibriumMicrophysics2M) =
+    _p3_suffixed(:ρq_ice, ρ * ps.q_ice, p3_n_categories(m))
+
+# `NamedTuple` with keys `<base>_1..<base>_N`, each set to `value`.
+@inline function _p3_suffixed(base::Symbol, value, ncat::Int)
+    pairs = ntuple(j -> Symbol(base, :_, j) => value, ncat)
+    return (; pairs...)
+end
 
 # ============================================================================
 # Precipitation dispatch
@@ -82,19 +101,60 @@ precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics1M) = (;
     ρq_rai = ρ * physical_state.q_rai,
     ρq_sno = ρ * physical_state.q_sno,
 )
-function precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2M)
+function precip_variables(ρ, physical_state, m::NonEquilibriumMicrophysics2M)
     warm_state = (;
         ρn_lcl = ρ * physical_state.n_liq,
         ρn_rai = ρ * physical_state.n_rai,
         ρq_rai = ρ * physical_state.q_rai,
     )
-    cold_state = (;
-        ρn_ice = ρ * physical_state.n_ice,
-        ρq_rim = ρ * physical_state.q_rim,
-        ρb_rim = ρ * physical_state.b_rim,
-    )
+    cold_state = _p3_cold_variables(ρ, physical_state, m)
     return (; warm_state..., cold_state...)
 end
+
+# Per-configuration P3 cold-state prognostics. The single-category layout keeps
+# the unsuffixed names (`ρn_ice, ρq_rim, ρb_rim`, plus `ρq_liq_on_ice` under
+# predicted liquid fraction and `ρz_adv` under three-moment ice); more than one
+# category emits `_1..N`-suffixed copies of the per-category set. `ρz_adv` is the
+# advected reflectivity variable `sqrt(ρn_ice · ρz_ice)`. The feature fields are
+# selected by type-parameter dispatch so the single-category set is concrete.
+function _p3_cold_variables(
+    ρ, ps, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 1},
+) where {TM, MOM, LIQ}
+    base = (;
+        ρn_ice = ρ * ps.n_ice,
+        ρq_rim = ρ * ps.q_rim,
+        ρb_rim = ρ * ps.b_rim,
+    )
+    return (; base..., _p3_liq_variable(ρ, ps, m)..., _p3_z_variable(ρ, ps, m)...)
+end
+# `ρq_ice_j` is declared in `moisture_variables`; the remaining per-category
+# fields are declared here with matching `_j` suffixes.
+function _p3_cold_variables(ρ, ps, m::NonEquilibriumMicrophysics2M)
+    ncat = p3_n_categories(m)
+    liq = p3_predicts_liquid(m)
+    zm = p3_three_moment(m)
+    return mapreduce(merge, 1:ncat; init = (;)) do j
+        base = (;
+            Symbol(:ρn_ice_, j) => ρ * ps.n_ice,
+            Symbol(:ρq_rim_, j) => ρ * ps.q_rim,
+            Symbol(:ρb_rim_, j) => ρ * ps.b_rim,
+        )
+        liqf = liq ? (; Symbol(:ρq_liq_on_ice_, j) => ρ * ps.q_liq_on_ice) : (;)
+        zmf = zm ? (; Symbol(:ρz_adv_, j) => ρ * ps.z_adv) : (;)
+        (; base..., liqf..., zmf...)
+    end
+end
+
+# Feature cold fields for the single-category layout, dispatched on the liquid
+# treatment and moment closure type parameters.
+_p3_liq_variable(
+    ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, :predicted},
+) where {TM, MOM} = (; ρq_liq_on_ice = ρ * ps.q_liq_on_ice)
+_p3_liq_variable(ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, :none}) where {TM, MOM} =
+    (;)
+_p3_z_variable(ρ, ps, ::NonEquilibriumMicrophysics2M{TM, :three_moment}) where {TM} =
+    (; ρz_adv = ρ * ps.z_adv)
+_p3_z_variable(ρ, ps, ::NonEquilibriumMicrophysics2M{TM, :two_moment}) where {TM} = (;)
 
 # ============================================================================
 # Chemistry dispatch

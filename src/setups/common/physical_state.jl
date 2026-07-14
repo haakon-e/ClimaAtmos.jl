@@ -27,6 +27,8 @@ prognostic variables.
   - `q_rai`, `q_sno`: Precipitation specific humidities
   - `n_liq`, `n_rai`: Number densities (2-moment microphysics)
   - `n_ice`, `q_rim`, `b_rim`: P3 microphysics fields
+  - `q_liq_on_ice`: liquid mass on ice (P3 predicted liquid fraction)
+  - `z_adv`: advected P3 reflectivity variable (three-moment ice)
   - `q_gas_A`: Passive gas tracer concentration (default 0)
 """
 function physical_state(;
@@ -50,6 +52,8 @@ function physical_state(;
     n_ice = zero(T),
     q_rim = zero(T),
     b_rim = zero(T),
+    q_liq_on_ice = zero(T),
+    z_adv = zero(T),
     q_gas_A = zero(T),
 )
     # Validate only for real states (T is finite). Placeholder states with
@@ -59,7 +63,8 @@ function physical_state(;
         error("physical_state requires at least one of `p` or `ρ`")
     return (;
         T, p, ρ, u, v, q_tot, q_liq, q_ice, tke, draft_area,
-        q_rai, q_sno, n_liq, n_rai, n_ice, q_rim, b_rim, q_gas_A,
+        q_rai, q_sno, n_liq, n_rai, n_ice, q_rim, b_rim,
+        q_liq_on_ice, z_adv, q_gas_A,
     )
 end
 

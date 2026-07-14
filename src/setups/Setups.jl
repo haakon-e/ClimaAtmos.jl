@@ -33,6 +33,7 @@ import ..NonEquilibriumMicrophysics1M
 import ..NonEquilibriumMicrophysics2M
 import ..NonEquilibriumMicrophysics
 import ..MoistMicrophysics
+import ..p3_predicts_liquid, ..p3_three_moment, ..p3_n_categories
 import ..PrognosticEDMFX
 import ..EDOnlyEDMFX
 import ..n_mass_flux_subdomains
