@@ -360,6 +360,17 @@ end
     (; dz_ice_dt = _dz_adv_dt(scheme, ρ, n_ice, z_adv, out.dn_ice_dt, out.dz_ice_dt, dt)),
 )
 
+# Quadrature rule for the reflectivity-weighted velocity integral, at the order
+# of the CM reflectivity quadrature study. Constructed once per float type:
+# Gauss-Legendre construction is host-side only (FastGaussQuadrature), so the
+# rule is built here and passed into the kernel.
+const _P3_REFLECTIVITY_QUAD_F32 =
+    CMP3.GaussLegendre(Float32, CMP3.REFLECTIVITY_QUADRATURE_ORDER)
+const _P3_REFLECTIVITY_QUAD_F64 =
+    CMP3.GaussLegendre(Float64, CMP3.REFLECTIVITY_QUADRATURE_ORDER)
+_p3_reflectivity_quadrature(::Type{Float32}) = _P3_REFLECTIVITY_QUAD_F32
+_p3_reflectivity_quadrature(::Type{Float64}) = _P3_REFLECTIVITY_QUAD_F64
+
 # Fill the single-category feature-configuration P3 sedimentation velocities
 # (`ᶜwnᵢ`, `ᶜwᵢ`, and `ᶜwz` for the advected reflectivity under three-moment
 # ice) and the water/energy sedimentation fluxes. The liquid-on-ice mass
@@ -398,7 +409,10 @@ function _set_p3_velocities_and_fluxes!(
         CMP3.ice_terminal_velocity_mass_weighted(vp, ρ, ᶜstate, ᶜshape; quad = p3_ice.quad)
     if p3_three_moment(m)
         ᶜwz = p.precomputed.ᶜwz
-        @. ᶜwz = CMP3.ice_terminal_velocity_reflectivity_weighted(vp, ρ, ᶜstate, ᶜshape)
+        quad_z = _p3_reflectivity_quadrature(eltype(p.params))
+        @. ᶜwz = CMP3.ice_terminal_velocity_reflectivity_weighted(
+            vp, ρ, ᶜstate, ᶜshape; quad = quad_z,
+        )
     end
     @. ᶜwₜqₜ =
         Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵢ * ᶜρq_liq + ᶜwᵣ * ρq_rai) / ρ
@@ -464,8 +478,10 @@ function _set_p3_velocities_and_fluxes!(
         )
         if p3_three_moment(m)
             ᶜwz_j = getproperty(p.precomputed, Symbol(:ᶜwz_, j))
-            @. ᶜwz_j =
-                CMP3.ice_terminal_velocity_reflectivity_weighted(vp, ρ, ᶜstate, ᶜshape)
+            quad_z = _p3_reflectivity_quadrature(eltype(p.params))
+            @. ᶜwz_j = CMP3.ice_terminal_velocity_reflectivity_weighted(
+                vp, ρ, ᶜstate, ᶜshape; quad = quad_z,
+            )
         end
         @. ᶜwₜqₜ += Geometry.WVector(ᶜwᵢ_j * ᶜρq_ice + ᶜwᵢ_j * ᶜρq_liq) / ρ
         @. ᶜwₕhₜ +=
