@@ -333,16 +333,17 @@ end
 
 # Rate of the advected reflectivity variable from the true-moment rates: the
 # net change of `advected_reflectivity` of the moments over the step (see the
-# three-moment host documentation). The updated moments are floored at zero
-# for finiteness of the square root.
+# three-moment host documentation). The current and updated moments are floored
+# at zero for the square root: the prognostic number can undershoot zero by
+# transport.
 @inline function _dz_adv_dt(scheme, ρ, n_ice, z_adv, dn_dt, dz_dt, dt)
     ρz_ice =
         CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
     z_ice = ρz_ice / ρ
+    n0 = max(zero(n_ice), n_ice)
     n1 = max(zero(n_ice), n_ice + dn_dt * dt)
     z1 = max(zero(z_ice), z_ice + dz_dt * dt)
-    return (CMP3.advected_reflectivity(n1, z1) - CMP3.advected_reflectivity(n_ice, z_ice)) /
-           dt
+    return (CMP3.advected_reflectivity(n1, z1) - CMP3.advected_reflectivity(n0, z_ice)) / dt
 end
 
 # Two-moment ice carries no reflectivity field: pass the tendency through.
