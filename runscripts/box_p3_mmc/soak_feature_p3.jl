@@ -9,7 +9,7 @@
 #
 # Usage:
 #   julia --project=.buildkite soak_feature_p3.jl <feature> <dt> <t_end> <checkpoint> [tag]
-#     feature    = three_moment | liquid | ncat2 | joint
+#     feature    = three_moment | liquid | ncat2 | joint | liquid_ncat2 | joint_all
 #     dt         = e.g. "2secs"
 #     t_end      = e.g. "20mins"
 #     checkpoint = checkpoint frequency, e.g. "300secs"
@@ -45,8 +45,20 @@ elseif feature == "joint"
         moments = :three_moment, liquid = :predicted,
         tendency_mode = BMT.rosenbrock_exact(),
     )
+elseif feature == "liquid_ncat2"
+    CA.NonEquilibriumMicrophysics2M(;
+        liquid = :predicted, n_categories = 2,
+        tendency_mode = BMT.rosenbrock_exact(),
+    )
+elseif feature == "joint_all"
+    CA.NonEquilibriumMicrophysics2M(;
+        moments = :three_moment, liquid = :predicted, n_categories = 2,
+        tendency_mode = BMT.rosenbrock_exact(),
+    )
 else
-    error("unknown feature $feature (expected three_moment, liquid, ncat2, or joint)")
+    error(
+        "unknown feature $feature (expected three_moment, liquid, ncat2, joint, liquid_ncat2, or joint_all)",
+    )
 end
 
 x_max = 96_000

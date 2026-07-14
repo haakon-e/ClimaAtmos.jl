@@ -353,10 +353,8 @@ end
 
 Collapse converged P3 ice categories through `CMP3.merge_categories`: per cell,
 build each category's state and shape from the prognostic variables and write
-back the merged ice mass, number, rime moments, and (under three-moment ice)
-the advected reflectivity of the merged moments. The liquid-on-ice mass is not
-part of the merge; residual liquid on an emptied category drains to rain
-through the liquid-fraction process path.
+back the merged ice mass, number, rime moments, liquid-on-ice mass, and (under
+three-moment ice) the advected reflectivity of the merged moments.
 """
 function merge_p3_categories!(
     Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
@@ -390,6 +388,9 @@ function merge_p3_categories!(
         @. $(cat[j][2]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρn_ice)))
         @. $(cat[j][3]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρq_rim)))
         @. $(cat[j][4]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρb_rim)))
+        if p3_predicts_liquid(m)
+            @. $(cat[j][5]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρq_liq_on_ice)))
+        end
         if p3_three_moment(m)
             @. $(cat[j][6]) = CMP3.advected_reflectivity(
                 _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρn_ice))),

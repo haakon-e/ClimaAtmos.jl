@@ -142,7 +142,9 @@ function p3_extra_velocity_fields(Y, ::Type{FT}, m::NonEquilibriumMicrophysics2M
     end
     # Scratch for the post-sedimentation category-merge sweep (the per-cell
     # merged prognostics returned by `CMP3.merge_categories`).
-    MergedNT = @NamedTuple{ρq_ice::FT, ρn_ice::FT, ρq_rim::FT, ρb_rim::FT, ρz_ice::FT}
+    MergedNT = @NamedTuple{
+        ρq_ice::FT, ρn_ice::FT, ρq_rim::FT, ρb_rim::FT, ρq_liq_on_ice::FT, ρz_ice::FT,
+    }
     mergefields =
         ncat > 1 ? (; ᶜp3_merged = similar(Y.c, NTuple{ncat, MergedNT})) : (;)
     return (; zfields..., catfields..., mergefields...)
