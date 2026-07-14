@@ -293,6 +293,36 @@ end
     return _convert_z_tendency(scheme, out, ρ, n_ice, z_adv, dt)
 end
 
+# Fill the single-category feature-configuration 2M+P3 tendency field through
+# `Fields.soa_broadcast!`. The density-weighted prognostics enter as scalar
+# fields; the specific quantities are formed per point. `mode` is passed by
+# argument so the kernel specializes on its concrete type.
+function _soa_fill_2mp3_tendency_1cat!(
+    out, mode, cm2p, thp, dt, nsub, predicts_liquid, three_moment,
+    ρ, T, ρq_tot, ρq_lcl, ρn_lcl, ρq_rai, ρn_rai,
+    ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq, ρz_adv,
+)
+    f =
+        (
+            ρᵢ, Tᵢ, ρq_totᵢ, ρq_lclᵢ, ρn_lclᵢ, ρq_raiᵢ, ρn_raiᵢ,
+            ρq_iceᵢ, ρn_iceᵢ, ρq_rimᵢ, ρb_rimᵢ, ρq_liqᵢ, ρz_advᵢ,
+        ) -> _bmt_2mp3_packed_1cat(
+            mode, cm2p, thp, ρᵢ, Tᵢ, specific(ρq_totᵢ, ρᵢ),
+            specific(ρq_lclᵢ, ρᵢ), specific(ρn_lclᵢ, ρᵢ),
+            specific(ρq_raiᵢ, ρᵢ), specific(ρn_raiᵢ, ρᵢ),
+            specific(ρq_iceᵢ, ρᵢ), specific(ρn_iceᵢ, ρᵢ),
+            specific(ρq_rimᵢ, ρᵢ), specific(ρb_rimᵢ, ρᵢ),
+            predicts_liquid ? specific(ρq_liqᵢ, ρᵢ) : zero(ρᵢ),
+            three_moment ? specific(ρz_advᵢ, ρᵢ) : zero(ρᵢ),
+            dt, nsub,
+        )
+    Fields.soa_broadcast!(
+        f, out, ρ, T, ρq_tot, ρq_lcl, ρn_lcl, ρq_rai, ρn_rai,
+        ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq, ρz_adv,
+    )
+    return nothing
+end
+
 # Two-category variant of the packed call: two per-cell ice inputs and frozen
 # shapes; the returned tendency fields carry the `_1`/`_2` category suffixes.
 @inline function _bmt_2mp3_packed_2cat(
@@ -1462,15 +1492,15 @@ function _fill_2m_tendency_cache_gridmean!(
             # once, recover `ρz_ice` from the advected variable, and call the
             # packed entry.
             ᶜρ = Y.c.ρ
-            ᶜq_liq =
-                p3_predicts_liquid(mp2m) ?
-                (@. lazy(specific(Y.c.ρq_liq_on_ice, ᶜρ))) : (@. lazy(zero(ᶜρ)))
-            ᶜz_adv =
-                p3_three_moment(mp2m) ?
-                (@. lazy(specific(Y.c.ρz_adv, ᶜρ))) : (@. lazy(zero(ᶜρ)))
-            @. ᶜmp_tendency = _bmt_2mp3_packed_1cat(
-                mode, cm2p, thp, ᶜρ, ᶜT, ᶜq_tot, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
-                ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜq_liq, ᶜz_adv, dt, mp2m.n_substeps,
+            predicts_liquid = p3_predicts_liquid(mp2m)
+            three_moment = p3_three_moment(mp2m)
+            ᶜρq_liq = predicts_liquid ? Y.c.ρq_liq_on_ice : ᶜρ
+            ᶜρz_adv = three_moment ? Y.c.ρz_adv : ᶜρ
+            _soa_fill_2mp3_tendency_1cat!(
+                ᶜmp_tendency, mode, cm2p, thp, dt, mp2m.n_substeps,
+                predicts_liquid, three_moment, ᶜρ, ᶜT, Y.c.ρq_tot, Y.c.ρq_lcl,
+                Y.c.ρn_lcl, Y.c.ρq_rai, Y.c.ρn_rai, Y.c.ρq_ice, Y.c.ρn_ice,
+                Y.c.ρq_rim, Y.c.ρb_rim, ᶜρq_liq, ᶜρz_adv,
             )
         end
     elseif p3_n_categories(mp2m) == 2
