@@ -188,7 +188,7 @@ p3_total_liq_on_ice_mass(
     scheme::CMP.ParametersP3{FT, MOM, LIQ},
     ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq_on_ice, ρz_adv,
 ) where {FT, MOM <: CMP.ThreeMoment, LIQ <: CMP.NoLiquidFraction}
-    ρz_ice = CMP3.reflectivity_from_advected(ρz_adv, ρn_ice, scheme.moments.n_presence)
+    ρz_ice = CMP3.reflectivity_from_advected(scheme.moments, ρz_adv, ρn_ice)
     return CMP3.state_from_prognostic(scheme, ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρz_ice)
 end
 @inline _p3_state_from_volumetric(
@@ -200,7 +200,7 @@ end
     scheme::CMP.ParametersP3{FT, MOM, LIQ},
     ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq_on_ice, ρz_adv,
 ) where {FT, MOM <: CMP.ThreeMoment, LIQ <: CMP.PredictedLiquidFraction}
-    ρz_ice = CMP3.reflectivity_from_advected(ρz_adv, ρn_ice, scheme.moments.n_presence)
+    ρz_ice = CMP3.reflectivity_from_advected(scheme.moments, ρz_adv, ρn_ice)
     return CMP3.state_from_prognostic(
         scheme,
         ρq_ice,
@@ -228,7 +228,7 @@ end
     ρ, q_ice, n_ice, q_rim, b_rim, q_liq_on_ice, z_adv,
 ) where {FT, MOM <: CMP.ThreeMoment, LIQ <: CMP.NoLiquidFraction}
     ρz_ice =
-        CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
+        CMP3.reflectivity_from_advected(scheme.moments, ρ * z_adv, ρ * n_ice)
     state = CMP3.state_from_prognostic(
         scheme,
         ρ * q_ice,
@@ -259,7 +259,7 @@ end
     ρ, q_ice, n_ice, q_rim, b_rim, q_liq_on_ice, z_adv,
 ) where {FT, MOM <: CMP.ThreeMoment, LIQ <: CMP.PredictedLiquidFraction}
     ρz_ice =
-        CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
+        CMP3.reflectivity_from_advected(scheme.moments, ρ * z_adv, ρ * n_ice)
     state = CMP3.state_from_prognostic(
         scheme,
         ρ * q_ice,
@@ -338,7 +338,7 @@ end
 # transport.
 @inline function _dz_adv_dt(scheme, ρ, n_ice, z_adv, dn_dt, dz_dt, dt)
     ρz_ice =
-        CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
+        CMP3.reflectivity_from_advected(scheme.moments, ρ * z_adv, ρ * n_ice)
     z_ice = ρz_ice / ρ
     n0 = max(zero(n_ice), n_ice)
     n1 = max(zero(n_ice), n_ice + dn_dt * dt)
