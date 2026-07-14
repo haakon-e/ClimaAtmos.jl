@@ -30,6 +30,7 @@ import ..DryModel
 import ..EquilibriumMicrophysics0M
 import ..NonEquilibriumMicrophysics1M
 import ..NonEquilibriumMicrophysics2M
+import ..p3_total_ice_mass
 import ..NonEquilibriumMicrophysics
 import ..MoistMicrophysics
 
