@@ -27,11 +27,9 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
     """
     n_substeps_quad::Int = 1
 end
-# The P3 feature selectors are type parameters (moment closure `MOM` and liquid
-# treatment `LIQ` as `Symbol`s, category count `NCAT` as `Int`) so the
-# per-configuration prognostic-field set, tendency-field set, and process
-# dispatch resolve at compile time. This keeps the prognostic-state construction
-# type-stable (ClimaCore requires a concrete field eltype).
+# The P3 feature selectors are type parameters: the moment closure `MOM` and
+# liquid treatment `LIQ` as `Symbol`s, and the category count `NCAT` as an
+# `Int`.
 struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode, MOM, LIQ, NCAT} <:
        AbstractMicrophysicsModel
     "method for computing the bulk microphysics tendencies"
@@ -97,8 +95,7 @@ const MoistMicrophysics = Union{
     NonEquilibriumMicrophysics2M,
 }
 
-# P3 feature queries for the 2M+P3 model, read from the type parameters so every
-# branch on them constant-folds.
+# P3 feature queries for the 2M+P3 model, read from the type parameters.
 p3_moments(::NonEquilibriumMicrophysics2M{TM, MOM}) where {TM, MOM} = MOM
 p3_liquid(::NonEquilibriumMicrophysics2M{TM, MOM, LIQ}) where {TM, MOM, LIQ} = LIQ
 p3_n_categories(
@@ -110,7 +107,7 @@ p3_three_moment(m::NonEquilibriumMicrophysics2M) = p3_moments(m) === :three_mome
 p3_has_features(m::NonEquilibriumMicrophysics2M) =
     p3_predicts_liquid(m) || p3_three_moment(m) || p3_n_categories(m) > 1
 
-# Per-category P3 ice tendency field names in the canonical CM order. `j`
+# Per-category P3 ice tendency field names in the canonical CM order. `j` is
 # `nothing` for the single-category unsuffixed layout, else the `_j` suffix.
 function p3_cat_tendency_names(m::NonEquilibriumMicrophysics2M, j)
     suf(base) = isnothing(j) ? Symbol(base, :_dt) : Symbol(base, :_, j, :_dt)
@@ -1362,10 +1359,9 @@ function AtmosModel(; kwargs...)
 
     prescribed_flow = get(atmos_model_kwargs, :prescribed_flow, nothing)
 
-    # The 2M+P3 SGS/updraft paths are wired for the default dry, two-moment,
-    # single-category configuration only. Predicted liquid fraction,
-    # three-moment ice, and n_categories > 1 are supported with prognostic-EDMF
-    # turbulence unsupported and rejected here.
+    # The 2M+P3 SGS/updraft paths support the default dry, two-moment,
+    # single-category configuration only; the P3 feature configurations are
+    # not supported with `PrognosticEDMFX` and are rejected here.
     if water.microphysics_model isa NonEquilibriumMicrophysics2M &&
        p3_has_features(water.microphysics_model) &&
        turbconv.turbconv_model isa PrognosticEDMFX

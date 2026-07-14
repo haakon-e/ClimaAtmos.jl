@@ -68,9 +68,7 @@ moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics1M) = (;
 )
 # 2M+P3: the frozen-core ice mass `ρq_ice` is a moisture variable. Under
 # `n_categories > 1` it splits into per-category `ρq_ice_1..ρq_ice_N`; the
-# single-category layout keeps the unsuffixed `ρq_ice`. The per-configuration
-# field set is built through type-parameter dispatch so the prognostic-state
-# NamedTuple type is inferred concretely.
+# single-category layout keeps the unsuffixed `ρq_ice`.
 function moisture_variables(ρ, physical_state, m::NonEquilibriumMicrophysics2M)
     warm = (;
         ρq_tot = ρ * physical_state.q_tot,
@@ -86,7 +84,7 @@ _p3_ice_mass_variables(
     ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
 ) where {TM, MOM, LIQ} = (; ρq_ice_1 = ρ * ps.q_ice, ρq_ice_2 = ρ * ps.q_ice)
 _p3_ice_mass_variables(ρ, ps, m::NonEquilibriumMicrophysics2M) =
-    error("2M+P3 n_categories > 2 prognostic fields are not yet wired")
+    error("the 2M+P3 prognostic fields are not implemented for n_categories > 2")
 
 # ============================================================================
 # Precipitation dispatch
@@ -144,7 +142,7 @@ function _p3_cold_variables(
     )
 end
 _p3_cold_variables(ρ, ps, m::NonEquilibriumMicrophysics2M) =
-    error("2M+P3 n_categories > 2 prognostic fields are not yet wired")
+    error("the 2M+P3 prognostic fields are not implemented for n_categories > 2")
 
 _p3_liq_variables_2cat(
     ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, :predicted},

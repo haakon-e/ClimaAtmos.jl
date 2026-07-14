@@ -201,7 +201,7 @@ function _microphysics_tendency_p3_categories!(
     return nothing
 end
 function _microphysics_tendency_p3_categories!(Yₜ, Y, p, m::NonEquilibriumMicrophysics2M)
-    error("2M+P3 n_categories > 2 tendency application is not yet wired")
+    error("the 2M+P3 tendency application is not implemented for n_categories > 2")
 end
 
 function microphysics_tendency!(Yₜ, Y, p, t,

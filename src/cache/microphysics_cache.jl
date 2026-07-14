@@ -331,11 +331,10 @@ end
     return merge(out, (; dz_ice_1_dt = dz_1, dz_ice_2_dt = dz_2))
 end
 
-# Rate of the advected reflectivity variable from the true-moment rates, the
-# host-contract form of the three-moment documentation: the net change of
-# `advected_reflectivity` of the moments over the step. The updated moments are
-# floored at zero for finiteness of the square root; the substep-averaged rates
-# already keep them non-negative up to rounding.
+# Rate of the advected reflectivity variable from the true-moment rates: the
+# net change of `advected_reflectivity` of the moments over the step (see the
+# three-moment host documentation). The updated moments are floored at zero
+# for finiteness of the square root.
 @inline function _dz_adv_dt(scheme, ρ, n_ice, z_adv, dn_dt, dz_dt, dt)
     ρz_ice =
         CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
@@ -479,7 +478,7 @@ function _set_p3_velocities_and_fluxes!(
 end
 
 _set_p3_velocities_and_fluxes!(Y, p, m::NonEquilibriumMicrophysics2M) =
-    error("2M+P3 n_categories > 2 sedimentation velocity fill is not yet wired")
+    error("the 2M+P3 sedimentation velocity fill is not implemented for n_categories > 2")
 
 function set_precipitation_velocities!(
     Y,
@@ -931,23 +930,24 @@ function set_precipitation_velocities!(
     @. ᶜwₗ = getindex(ᶜliq_w_terms, 2)
 
     ## Ice quantities
-    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
-    (; ᶜwᵢ) = p.precomputed
-
-    # P3 ice params from unified container
-    p3_ice = cm2p.ice
-
-    # Refresh the P3 slope `ᶜlogλ` from the current `Y`, then build the P3 state
-    # via the regularised `state_from_prognostic`, which clamps F_rim/ρ_rim and
-    # avoids the raw `ρq_rim/ρb_rim` 0/0 for unrimed ice (`ρb_rim = 0`), whose
-    # NaN `ρ_rim` would otherwise poison `logλ` and the velocities.
-    (; ᶜlogλ, ᶜwnᵢ) = p.precomputed
     if p3_has_features(microphysics_model)
         # Feature configurations solve the full P3 shape per cell and use the
         # mixed-particle (liquid) and reflectivity-weighted (three-moment)
         # velocities; the water/energy fluxes are filled together.
         _set_p3_velocities_and_fluxes!(Y, p, microphysics_model)
     else
+        (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
+        (; ᶜwᵢ) = p.precomputed
+
+        # P3 ice params from unified container
+        p3_ice = cm2p.ice
+
+        # Refresh the P3 slope `ᶜlogλ` from the current `Y`, then build the P3
+        # state via the regularised `state_from_prognostic`, which clamps
+        # F_rim/ρ_rim and avoids the raw `ρq_rim/ρb_rim` 0/0 for unrimed ice
+        # (`ρb_rim = 0`), whose NaN `ρ_rim` would otherwise poison `logλ` and
+        # the velocities.
+        (; ᶜlogλ, ᶜwnᵢ) = p.precomputed
         set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
         ᶜstate_p3 = @. lazy(
             CMP3.state_from_prognostic(p3_ice.scheme,
@@ -1481,7 +1481,7 @@ function _fill_2m_tendency_cache_gridmean!(
             dt, mp2m.n_substeps,
         )
     else
-        error("2M+P3 n_categories > 2 tendency-cache fill is not yet wired")
+        error("the 2M+P3 tendency-cache fill is not implemented for n_categories > 2")
     end
 
     # Aerosol activation source for the droplet number, mirroring the EDMF
@@ -1596,10 +1596,10 @@ function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics1M)
     return nothing
 end
 
-function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2M)
+function set_precipitation_surface_fluxes!(Y, p, m::NonEquilibriumMicrophysics2M)
     (; surface_rain_flux, surface_frozen_precip_flux) = p.precomputed
     (; col_integrated_precip_energy_tendency) = p.precomputed
-    (; ᶜwᵣ, ᶜwₗ, ᶜwᵢ, ᶜwₕhₜ) = p.precomputed
+    (; ᶜwᵣ, ᶜwₗ, ᶜwₕhₜ) = p.precomputed
     ᶜJ = Fields.local_geometry_field(Y.c).J
     ᶠJ = Fields.local_geometry_field(Y.f).J
     sfc_J = Fields.level(ᶠJ, Fields.half)
@@ -1617,14 +1617,39 @@ function set_precipitation_surface_fluxes!(Y, p, ::NonEquilibriumMicrophysics2M)
     sfc_field(x) = Fields.Field(Fields.field_values(Fields.level(x, 1)), sfc_space)
     ᶜq_rai = @. p.scratch.ᶜtemp_scalar = specific(Y.c.ρq_rai, Y.c.ρ)
     ᶜq_lcl = @. p.scratch.ᶜtemp_scalar_2 = specific(Y.c.ρq_lcl, Y.c.ρ)
-    ᶜq_ice = @. p.scratch.ᶜtemp_scalar_3 = specific(Y.c.ρq_ice, Y.c.ρ)
-    sfc_qᵣ, sfc_qₗ, sfc_qᵢ = sfc_field(ᶜq_rai), sfc_field(ᶜq_lcl), sfc_field(ᶜq_ice)
-    sfc_wᵣ, sfc_wₗ, sfc_wᵢ = sfc_field(ᶜwᵣ), sfc_field(ᶜwₗ), sfc_field(ᶜwᵢ)
+    sfc_qᵣ, sfc_qₗ = sfc_field(ᶜq_rai), sfc_field(ᶜq_lcl)
+    sfc_wᵣ, sfc_wₗ = sfc_field(ᶜwᵣ), sfc_field(ᶜwₗ)
     sfc_wₕhₜ = sfc_field(ᶜwₕhₜ.components.data.:1)
 
     @. surface_rain_flux = sfc_ρ * (sfc_qᵣ * (-sfc_wᵣ) + sfc_qₗ * (-sfc_wₗ))
-    @. surface_frozen_precip_flux = sfc_ρ * sfc_qᵢ * (-sfc_wᵢ)
     @. col_integrated_precip_energy_tendency = sfc_ρ * (-sfc_wₕhₜ)
+
+    if !p3_has_features(m)
+        ᶜq_ice = @. p.scratch.ᶜtemp_scalar_3 = specific(Y.c.ρq_ice, Y.c.ρ)
+        sfc_qᵢ, sfc_wᵢ = sfc_field(ᶜq_ice), sfc_field(p.precomputed.ᶜwᵢ)
+        @. surface_frozen_precip_flux = sfc_ρ * sfc_qᵢ * (-sfc_wᵢ)
+    else
+        # Frozen precipitation per ice category; the liquid on ice reaching the
+        # surface joins the rain flux.
+        @. surface_frozen_precip_flux = 0
+        for j in 1:p3_n_categories(m)
+            suffix = p3_n_categories(m) == 1 ? "" : "_$j"
+            ᶜρq_ice = getproperty(Y.c, Symbol(:ρq_ice, suffix))
+            ᶜwᵢ_j = getproperty(
+                p.precomputed,
+                p3_n_categories(m) == 1 ? :ᶜwᵢ : Symbol(:ᶜwᵢ_, j),
+            )
+            ᶜq_ice = @. p.scratch.ᶜtemp_scalar_3 = specific(ᶜρq_ice, Y.c.ρ)
+            sfc_qᵢ, sfc_wᵢ = sfc_field(ᶜq_ice), sfc_field(ᶜwᵢ_j)
+            @. surface_frozen_precip_flux += sfc_ρ * sfc_qᵢ * (-sfc_wᵢ)
+            if p3_predicts_liquid(m)
+                ᶜρq_liq = getproperty(Y.c, Symbol(:ρq_liq_on_ice, suffix))
+                ᶜq_liq_on_ice = @. p.scratch.ᶜtemp_scalar_3 = specific(ᶜρq_liq, Y.c.ρ)
+                sfc_qₗᵢ = sfc_field(ᶜq_liq_on_ice)
+                @. surface_rain_flux += sfc_ρ * sfc_qₗᵢ * (-sfc_wᵢ)
+            end
+        end
+    end
 
     return nothing
 end

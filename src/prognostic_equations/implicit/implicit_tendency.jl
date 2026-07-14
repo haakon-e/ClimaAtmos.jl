@@ -281,4 +281,4 @@ function _implicit_p3_category_sedimentation!(
     return nothing
 end
 _implicit_p3_category_sedimentation!(Yₜ, Y, p, m::NonEquilibriumMicrophysics2M, ᶠρ) =
-    error("2M+P3 n_categories > 2 sedimentation is not yet wired")
+    error("the 2M+P3 per-category sedimentation is not implemented for n_categories > 2")

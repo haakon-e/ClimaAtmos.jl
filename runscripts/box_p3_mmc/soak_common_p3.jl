@@ -1,11 +1,7 @@
-# Shared builder for the STEP 1 (safe-dycore) box graduation of 2M+P3 microphysics onto
-# the acoustics-agent RCEMIP-II box substrate. Adapted from the acoustics session's
-# soak_common.jl (`.../afd5e09d-1e43-4867-ba24-ac8859bde3a0/scratchpad/gpuev/soak_common.jl`),
-# with the microphysics model parameterized between `NonEquilibriumMicrophysics1M` (the
-# substrate's own 1M twin) and `NonEquilibriumMicrophysics2M` in `rosenbrock_manual` mode
-# (always-P3). No acoustic substepping: this is the plain ARS343 dycore ("Actrl") point.
-# Runs on `he/fix-edmf-surface-area-rename` alone, dev-linked to CloudMicrophysics
-# `he/rosenbrock-manual-tier3` (PR #744) through `.buildkite/Manifest.toml`.
+# Shared builder for the RCEMIP-II 2M+P3 box: a plain ARS343 IMEX dycore with the
+# microphysics model selectable between `NonEquilibriumMicrophysics1M` and
+# `NonEquilibriumMicrophysics2M` (P3 ice), dev-linked to CloudMicrophysics through
+# `.buildkite/Manifest.toml`.
 
 redirect_stderr(IOContext(stderr, :stacktrace_types_limited => Ref(false)))
 
@@ -40,9 +36,7 @@ function rcemipii_z_mesh(::Type{FT}) where {FT}
     return CC.Meshes.IntervalMesh(z_domain, faces)
 end
 
-# Hourly quasi-equilibrium diagnostics, matching the acoustics 1M harness so the P3 box
-# drops into the same comparison bed as the 1M record (dycore-instability-p3-side.md,
-# 2026-07-11 ~06:20 entry).
+# Hourly quasi-equilibrium diagnostics, matching the 1M box record.
 function soak_diagnostics()
     return [
         Dict("short_name" => ["ke", "wa", "hus", "clw", "cli"], "period" => "1hours"),
@@ -76,10 +70,11 @@ function build_step1_simulation(;
     y_elem = x_elem
 
     toml_dict = CA.CP.create_toml_dict(FT; override_file = TOML_OVERRIDE)
-    # The default microphysics model is built from `mode`; feature smokes pass a
-    # pre-built `mp_model`. A feature-on 2M+P3 model is threaded to the parameter
-    # constructor so the P3 scheme carries the moment/liquid/category selectors;
-    # the default and 1M paths build parameters without a model (unchanged).
+    # The default microphysics model is built from `mode`; callers may pass a
+    # pre-built `mp_model`. A 2M+P3 model with feature selectors is threaded to
+    # the parameter constructor so the P3 scheme carries the
+    # moment/liquid/category selectors; the default and 1M paths build
+    # parameters without a model.
     mp = isnothing(mp_model) ? microphysics_model(mode) : mp_model
     needs_model =
         mp isa CA.NonEquilibriumMicrophysics2M && CA.p3_has_features(mp)

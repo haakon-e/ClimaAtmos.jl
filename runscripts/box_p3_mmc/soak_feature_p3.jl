@@ -24,7 +24,7 @@ t_end = ARGS[3]
 checkpoint = length(ARGS) >= 4 ? ARGS[4] : "300secs"
 tag = length(ARGS) >= 5 ? ARGS[5] : feature
 
-# Feature model and the Jacobian mode the host contracts mandate:
+# Feature model with the Jacobian mode required by the host contracts:
 # three-moment ice runs the manual Jacobian; predicted liquid fraction,
 # multiple categories, and the joint closure run the exact (ForwardDiff)
 # Jacobian.
@@ -68,7 +68,6 @@ integ = sim.integrator
 # time stepper at the first stage.
 seed_convection!(integ.u; x_max)
 
-FT = eltype(integ.u)
 nfin = count(!isfinite, parent(integ.u.c))
 @printf(">>> FEATURE-SMOKE cold start feature=%s dt=%.1f s t_end=%s nonfinite_c=%d\n",
     feature, dt_s, t_end, nfin)

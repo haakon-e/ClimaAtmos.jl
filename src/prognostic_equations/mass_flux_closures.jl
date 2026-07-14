@@ -254,8 +254,6 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
         for j in 1:p3_n_categories(m)
             _enforce_p3_category_constraints!(Y, m, j)
         end
-        # The condensate sum keeps the fixed summation order of the
-        # single-category layouts.
         if p3_n_categories(m) == 1
             if p3_predicts_liquid(m)
                 @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_liq_on_ice + Y.c.ρq_rai
@@ -353,12 +351,12 @@ end
 """
     merge_p3_categories!(Y, p, m)
 
-Collapse converged P3 ice categories through the host-callable
-`CMP3.merge_categories` sweep: per cell, build each category's state and shape
-from the prognostic variables and write back the merged ice mass, number, rime
-moments, and (under three-moment ice) the advected reflectivity of the merged
-moments. The liquid-on-ice mass is not part of the merge sweep; residual liquid
-on an emptied category drains to rain through the liquid-fraction process path.
+Collapse converged P3 ice categories through `CMP3.merge_categories`: per cell,
+build each category's state and shape from the prognostic variables and write
+back the merged ice mass, number, rime moments, and (under three-moment ice)
+the advected reflectivity of the merged moments. The liquid-on-ice mass is not
+part of the merge; residual liquid on an emptied category drains to rain
+through the liquid-fraction process path.
 """
 function merge_p3_categories!(
     Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
@@ -405,7 +403,7 @@ end
 @inline _p3_merged_val(t, ::Val{j}, ::Val{f}) where {j, f} = getproperty(t[j], f)
 
 merge_p3_categories!(Y, p, m::NonEquilibriumMicrophysics2M) =
-    error("2M+P3 n_categories > 2 category merge is not yet wired")
+    error("the 2M+P3 category merge is not implemented for n_categories > 2")
 
 # Per-cell merge sweep for two categories: build the per-category states and
 # shapes and delegate to `CMP3.merge_categories`.
@@ -498,9 +496,8 @@ function enforce_physical_constraints!(Y, p, t, atmos::AtmosModel)
         enforce_grid_mean_microphysics_constraints!(Y, p, t)
     end
 
-    # Post-sedimentation P3 category-merge sweep (n_categories > 1). This hook
-    # runs through `constrain_state!` after each state update, so the state
-    # already includes the sedimentation tendencies of the completed stage.
+    # Post-sedimentation P3 category-merge sweep (n_categories > 1), executed
+    # through `constrain_state!` after each state update.
     if atmos.microphysics_model isa NonEquilibriumMicrophysics2M &&
        p3_n_categories(atmos.microphysics_model) > 1
         merge_p3_categories!(Y, p, atmos.microphysics_model)

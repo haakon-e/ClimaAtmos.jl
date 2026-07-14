@@ -50,7 +50,7 @@ sedimentation_velocity_name(ρχ_name) =
 # Per-category sedimentation-velocity pairs for the `_j`-suffixed P3 fields
 # (n_categories > 1): each category's masses sediment with its own mass-weighted
 # velocity `ᶜwᵢ_j`, its number with `ᶜwnᵢ_j`, and its advected reflectivity with
-# `ᶜwz_j`. Two categories are wired; more are registered with their wiring.
+# `ᶜwz_j`.
 const p3_category_velocity_pairs = (
     (@name(ρq_ice_1), @name(ᶜwᵢ_1)),
     (@name(ρn_ice_1), @name(ᶜwnᵢ_1)),
