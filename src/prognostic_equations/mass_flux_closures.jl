@@ -243,11 +243,15 @@ end
 # the rime mass fraction and rime density.
 function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     FT = eltype(p.params)
+    m = p.atmos.microphysics_model
     ρq_cond = p.scratch.ᶜtemp_scalar
     ratio = p.scratch.ᶜtemp_scalar_2
     @. Y.c.ρq_lcl = max(FT(0), Y.c.ρq_lcl)
     @. Y.c.ρq_rai = max(FT(0), Y.c.ρq_rai)
-    if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
+    if m isa NonEquilibriumMicrophysics2M
+        p3_n_categories(m) == 1 ||
+            error("2M+P3 n_categories > 1 grid-mean constraints are not yet wired")
+        liq = p3_predicts_liquid(m)
         @. Y.c.ρq_ice = max(FT(0), Y.c.ρq_ice)
         @. Y.c.ρn_lcl = max(FT(0), Y.c.ρn_lcl)
         @. Y.c.ρn_rai = max(FT(0), Y.c.ρn_rai)
@@ -266,7 +270,21 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
             Y.c.ρb_rim,
             FT(0),
         )
-        @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
+        # Liquid on ice is a cold-moment species floored here, but it is a
+        # liquid-phase condensate and joins the total-condensate rescale.
+        if liq
+            @. Y.c.ρq_liq_on_ice = max(FT(0), Y.c.ρq_liq_on_ice)
+        end
+        # The advected reflectivity is not a mass: floor it, leave it out of the
+        # condensate rescale.
+        if p3_three_moment(m)
+            @. Y.c.ρz_adv = max(FT(0), Y.c.ρz_adv)
+        end
+        if liq
+            @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_liq_on_ice + Y.c.ρq_rai
+        else
+            @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
+        end
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl = max(FT(0), Y.c.ρq_icl)
         @. Y.c.ρq_sno = max(FT(0), Y.c.ρq_sno)
@@ -279,10 +297,13 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     )
     @. Y.c.ρq_lcl *= ratio
     @. Y.c.ρq_rai *= ratio
-    if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
+    if m isa NonEquilibriumMicrophysics2M
         @. Y.c.ρq_ice *= ratio
         @. Y.c.ρq_rim *= ratio
         @. Y.c.ρb_rim *= ratio
+        if p3_predicts_liquid(m)
+            @. Y.c.ρq_liq_on_ice *= ratio
+        end
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl *= ratio
         @. Y.c.ρq_sno *= ratio

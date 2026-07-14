@@ -80,8 +80,18 @@ function tracer_nonnegativity_vapor_tendency!(Yₜ, Y, p, t,
     q_tot = @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
     q_liq = @. lazy(specific(Y.c.ρq_lcl + Y.c.ρq_rai, Y.c.ρ))
     if microphysics_model isa NonEquilibriumMicrophysics2M
-        moisture_species = (MF.@name(ρq_lcl), MF.@name(ρq_rai), MF.@name(ρq_ice))
         q_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
+        if p3_predicts_liquid(microphysics_model)
+            # Liquid on ice is liquid-phase condensate: borrow it from vapor and
+            # count it in the liquid part of the vapor budget.
+            moisture_species = (
+                MF.@name(ρq_lcl), MF.@name(ρq_rai), MF.@name(ρq_ice),
+                MF.@name(ρq_liq_on_ice),
+            )
+            q_liq = @. lazy(specific(Y.c.ρq_lcl + Y.c.ρq_rai + Y.c.ρq_liq_on_ice, Y.c.ρ))
+        else
+            moisture_species = (MF.@name(ρq_lcl), MF.@name(ρq_rai), MF.@name(ρq_ice))
+        end
     else  # NonEquilibriumMicrophysics1M
         moisture_species = (
             MF.@name(ρq_lcl), MF.@name(ρq_rai), MF.@name(ρq_icl), MF.@name(ρq_sno),

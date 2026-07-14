@@ -152,17 +152,32 @@ end
 ##### 2-Moment + P3 Microphysics
 #####
 
-function microphysics_tendency!(Yₜ, Y, p, t, ::NonEquilibriumMicrophysics2M, _)
+function microphysics_tendency!(Yₜ, Y, p, t, m::NonEquilibriumMicrophysics2M, _)
     (; ᶜmp_tendency) = p.precomputed
     @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜmp_tendency.dq_lcl_dt
     @. Yₜ.c.ρn_lcl += Y.c.ρ * ᶜmp_tendency.dn_lcl_dt
     @. Yₜ.c.ρq_rai += Y.c.ρ * ᶜmp_tendency.dq_rai_dt
     @. Yₜ.c.ρn_rai += Y.c.ρ * ᶜmp_tendency.dn_rai_dt
-    @. Yₜ.c.ρq_ice += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
-    @. Yₜ.c.ρn_ice += Y.c.ρ * ᶜmp_tendency.dn_ice_dt
-    @. Yₜ.c.ρq_rim += Y.c.ρ * ᶜmp_tendency.dq_rim_dt
-    @. Yₜ.c.ρb_rim += Y.c.ρ * ᶜmp_tendency.db_rim_dt
+    if p3_n_categories(m) == 1
+        @. Yₜ.c.ρq_ice += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
+        @. Yₜ.c.ρn_ice += Y.c.ρ * ᶜmp_tendency.dn_ice_dt
+        @. Yₜ.c.ρq_rim += Y.c.ρ * ᶜmp_tendency.dq_rim_dt
+        @. Yₜ.c.ρb_rim += Y.c.ρ * ᶜmp_tendency.db_rim_dt
+        if p3_predicts_liquid(m)
+            @. Yₜ.c.ρq_liq_on_ice += Y.c.ρ * ᶜmp_tendency.dq_liq_on_ice_dt
+        end
+        if p3_three_moment(m)
+            # `dz_ice_dt` holds the advected-variable rate (see the cache fill).
+            @. Yₜ.c.ρz_adv += Y.c.ρ * ᶜmp_tendency.dz_ice_dt
+        end
+    else
+        _microphysics_tendency_p3_categories!(Yₜ, Y, p, m)
+    end
     return nothing
+end
+
+function _microphysics_tendency_p3_categories!(Yₜ, Y, p, m::NonEquilibriumMicrophysics2M)
+    error("2M+P3 n_categories > 1 tendency application is not yet wired")
 end
 
 function microphysics_tendency!(Yₜ, Y, p, t,

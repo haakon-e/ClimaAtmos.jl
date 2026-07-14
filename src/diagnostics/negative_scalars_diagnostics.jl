@@ -174,6 +174,18 @@ const TRACER_DIAGNOSTICS = [
         :microphysics_model,
     ),
     ("hus", "Specific Humidity", [(:ρq_tot, MOISTURE_MODELS)], :microphysics_model),
+    # P3 predicted liquid on ice and advected reflectivity (2M+P3 feature
+    # configurations; requested only when the corresponding field is present).
+    (
+        "qliqonice", "Liquid Mass on Ice",
+        [(:ρq_liq_on_ice, NonEquilibriumMicrophysics2M)],
+        :microphysics_model,
+    ),
+    (
+        "zadv", "Advected Reflectivity Variable",
+        [(:ρz_adv, NonEquilibriumMicrophysics2M)],
+        :microphysics_model,
+    ),
 ]
 
 # Diagnostic types: (suffix, compute_func, long_name_template, units, comments_template)
