@@ -40,7 +40,12 @@ sedimentation_velocity_name(ρχ_name) =
     ρχ_name == @name(ρn_rai) ? @name(ᶜwₙᵣ) :
     ρχ_name == @name(ρn_ice) ? @name(ᶜwnᵢ) :
     ρχ_name == @name(ρq_rim) ? @name(ᶜwᵢ) :
-    ρχ_name == @name(ρb_rim) ? @name(ᶜwᵢ) : nothing
+    ρχ_name == @name(ρb_rim) ? @name(ᶜwᵢ) :
+    # P3 predicted liquid on ice sediments with the whole-particle mass-weighted
+    # velocity; the advected reflectivity uses its own reflectivity-weighted
+    # velocity `ᶜwz` (three-moment ice, single category).
+    ρχ_name == @name(ρq_liq_on_ice) ? @name(ᶜwᵢ) :
+    ρχ_name == @name(ρz_adv) ? @name(ᶜwz) : nothing
 
 """
     sgs_sedimentation_velocity_name(χ_name)
@@ -76,9 +81,17 @@ const gs_sedimenting_tracer_candidates = (
     @name(ρn_ice),
     @name(ρq_rim),
     @name(ρb_rim),
+    @name(ρq_liq_on_ice),
+    @name(ρz_adv),
 )
-const gs_sedimenting_mass_candidates =
-    (@name(ρq_lcl), @name(ρq_icl), @name(ρq_ice), @name(ρq_rai), @name(ρq_sno))
+const gs_sedimenting_mass_candidates = (
+    @name(ρq_lcl),
+    @name(ρq_icl),
+    @name(ρq_ice),
+    @name(ρq_rai),
+    @name(ρq_sno),
+    @name(ρq_liq_on_ice),
+)
 
 const sgs_sedimenting_tracer_candidates = (
     @name(q_lcl),
@@ -169,11 +182,16 @@ given either its grid-scale name (relative to `Y.c`, e.g. `@name(ρq_rai)`) or
 its SGS/specific name (e.g. `@name(q_rai)`). Returns `nothing` for tracers
 that are not condensate masses (e.g. number concentrations).
 """
+# `ρq_liq_on_ice` (P3 predicted liquid fraction) is liquid-phase condensate for
+# the enthalpy/internal-energy coupling, even though it is advected and floored
+# with the cold-moment species.
 condensate_phase(name) =
-    (name == @name(ρq_lcl) || name == @name(ρq_rai)) ? TD.Liquid() :
+    (name == @name(ρq_lcl) || name == @name(ρq_rai) || name == @name(ρq_liq_on_ice)) ?
+    TD.Liquid() :
     (name == @name(ρq_icl) || name == @name(ρq_ice) || name == @name(ρq_sno)) ?
     TD.Ice() :
-    (name == @name(q_lcl) || name == @name(q_rai)) ? TD.Liquid() :
+    (name == @name(q_lcl) || name == @name(q_rai) || name == @name(q_liq_on_ice)) ?
+    TD.Liquid() :
     (name == @name(q_icl) || name == @name(q_ice) || name == @name(q_sno)) ?
     TD.Ice() : nothing
 

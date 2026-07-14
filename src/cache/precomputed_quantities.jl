@@ -116,6 +116,33 @@ function implicit_precomputed_quantities(Y, atmos)
     )
 end
 
+# Extra P3 ice sedimentation-velocity cache fields beyond the single-category
+# `ᶜwᵢ`/`ᶜwnᵢ`: the reflectivity-weighted `ᶜwz` (for the advected `ρz_adv`) under
+# three-moment ice, and per-category `ᶜwᵢ_j`/`ᶜwnᵢ_j` under `n_categories > 1`.
+p3_extra_velocity_fields(Y, ::Type{FT}, _) where {FT} = (;)
+function p3_extra_velocity_fields(Y, ::Type{FT}, m::NonEquilibriumMicrophysics2M) where {FT}
+    ncat = p3_n_categories(m)
+    zfields = if p3_three_moment(m)
+        ncat == 1 ? (; ᶜwz = similar(Y.c, FT)) :
+        mapreduce(merge, 1:ncat; init = (;)) do j
+            (; Symbol(:ᶜwz_, j) => similar(Y.c, FT))
+        end
+    else
+        (;)
+    end
+    catfields = if ncat > 1
+        mapreduce(merge, 1:ncat; init = (;)) do j
+            (;
+                Symbol(:ᶜwᵢ_, j) => similar(Y.c, FT),
+                Symbol(:ᶜwnᵢ_, j) => similar(Y.c, FT),
+            )
+        end
+    else
+        (;)
+    end
+    return (; zfields..., catfields...)
+end
+
 """
     precomputed_quantities(Y, atmos)
 
@@ -212,16 +239,20 @@ function precomputed_quantities(Y, atmos)
         )
     elseif atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         # 2-moment microphysics
+        P3_NT = p3_tendency_nt_type(FT, atmos.microphysics_model)
         precipitation_quantities = (;
             ᶜwₗ = similar(Y.c, FT),
             ᶜwᵢ = similar(Y.c, FT),
             ᶜwᵣ = similar(Y.c, FT),
             ᶜwₙₗ = similar(Y.c, FT),
             ᶜwₙᵣ = similar(Y.c, FT),
-            ᶜmp_tendency = similar(Y.c, MP23_NT),
+            ᶜmp_tendency = similar(Y.c, P3_NT),
             # ice quantities (P3)
             ᶜwnᵢ = similar(Y.c, FT),
             ᶜlogλ = similar(Y.c, FT),
+            # per-category ice velocities (n_categories > 1) and the
+            # reflectivity-weighted velocity for ρz_adv (three-moment ice)
+            p3_extra_velocity_fields(Y, FT, atmos.microphysics_model)...,
         )
     else
         precipitation_quantities = (;)
