@@ -151,6 +151,11 @@ end
 # three-moment ice. Dispatches on the P3 scheme's moment and liquid treatments;
 # the unused trailing slot (`ρq_liq_on_ice` when liquid is off, `ρz_adv` when
 # two-moment) is ignored.
+@inline _p3_state_from_volumetric(
+    scheme::CMP.ParametersP3{FT, MOM, LIQ},
+    ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq_on_ice, ρz_adv,
+) where {FT, MOM <: CMP.TwoMoment, LIQ <: CMP.NoLiquidFraction} =
+    CMP3.state_from_prognostic(scheme, ρq_ice, ρn_ice, ρq_rim, ρb_rim)
 @inline function _p3_state_from_volumetric(
     scheme::CMP.ParametersP3{FT, MOM, LIQ},
     ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq_on_ice, ρz_adv,
@@ -182,6 +187,14 @@ end
 # Per-cell packed ice input `NamedTuple` and frozen `P3Shape` for one category,
 # built from specific ice quantities and the air density `ρ`. The `z_ice` slot
 # carries the specific sixth moment `ρz_ice / ρ`. Dispatches on the P3 scheme.
+@inline function _p3_ice_input_and_shape(
+    scheme::CMP.ParametersP3{FT, MOM, LIQ},
+    ρ, q_ice, n_ice, q_rim, b_rim, q_liq_on_ice, z_adv,
+) where {FT, MOM <: CMP.TwoMoment, LIQ <: CMP.NoLiquidFraction}
+    state =
+        CMP3.state_from_prognostic(scheme, ρ * q_ice, ρ * n_ice, ρ * q_rim, ρ * b_rim)
+    return (; q_ice, n_ice, q_rim, b_rim), CMP3.get_distribution_shape(state)
+end
 @inline function _p3_ice_input_and_shape(
     scheme::CMP.ParametersP3{FT, MOM, LIQ},
     ρ, q_ice, n_ice, q_rim, b_rim, q_liq_on_ice, z_adv,
@@ -252,6 +265,59 @@ end
     return _convert_z_tendency(scheme, out, ρ, n_ice, z_adv, dt)
 end
 
+# Two-category variant of the packed call: two per-cell ice inputs and frozen
+# shapes; the returned tendency fields carry the `_1`/`_2` category suffixes.
+@inline function _bmt_2mp3_packed_2cat(
+    mode, cm2p, thp, ρ, T, q_tot, q_lcl, n_lcl, q_rai, n_rai,
+    q_ice_1, n_ice_1, q_rim_1, b_rim_1, q_liq_1, z_adv_1,
+    q_ice_2, n_ice_2, q_rim_2, b_rim_2, q_liq_2, z_adv_2,
+    dt, nsub,
+)
+    scheme = cm2p.ice.scheme
+    ice1, shape1 = _p3_ice_input_and_shape(
+        scheme, ρ, q_ice_1, n_ice_1, q_rim_1, b_rim_1, q_liq_1, z_adv_1,
+    )
+    ice2, shape2 = _p3_ice_input_and_shape(
+        scheme, ρ, q_ice_2, n_ice_2, q_rim_2, b_rim_2, q_liq_2, z_adv_2,
+    )
+    out = BMT.bulk_microphysics_tendencies(
+        mode, BMT.Microphysics2Moment(), cm2p, thp, ρ, T, q_tot,
+        q_lcl, n_lcl, q_rai, n_rai, (ice1, ice2), (shape1, shape2), dt, nsub,
+    )
+    return _convert_z_tendency_2cat(
+        scheme, out, ρ, n_ice_1, z_adv_1, n_ice_2, z_adv_2, dt,
+    )
+end
+
+# Two-moment ice carries no reflectivity field: pass the tendency through.
+@inline _convert_z_tendency_2cat(
+    ::CMP.ParametersP3{FT, MOM}, out, ρ, n_ice_1, z_adv_1, n_ice_2, z_adv_2, dt,
+) where {FT, MOM <: CMP.TwoMoment} = out
+# Three-moment ice: convert each category's true sixth-moment rate onto its
+# advected variable (see `_convert_z_tendency`).
+@inline function _convert_z_tendency_2cat(
+    scheme::CMP.ParametersP3{FT, MOM}, out, ρ, n_ice_1, z_adv_1, n_ice_2, z_adv_2, dt,
+) where {FT, MOM <: CMP.ThreeMoment}
+    dz_1 = _dz_adv_dt(scheme, ρ, n_ice_1, z_adv_1, out.dn_ice_1_dt, out.dz_ice_1_dt, dt)
+    dz_2 = _dz_adv_dt(scheme, ρ, n_ice_2, z_adv_2, out.dn_ice_2_dt, out.dz_ice_2_dt, dt)
+    return merge(out, (; dz_ice_1_dt = dz_1, dz_ice_2_dt = dz_2))
+end
+
+# Rate of the advected reflectivity variable from the true-moment rates, the
+# host-contract form of the three-moment documentation: the net change of
+# `advected_reflectivity` of the moments over the step. The updated moments are
+# floored at zero for finiteness of the square root; the substep-averaged rates
+# already keep them non-negative up to rounding.
+@inline function _dz_adv_dt(scheme, ρ, n_ice, z_adv, dn_dt, dz_dt, dt)
+    ρz_ice =
+        CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
+    z_ice = ρz_ice / ρ
+    n1 = max(zero(n_ice), n_ice + dn_dt * dt)
+    z1 = max(zero(z_ice), z_ice + dz_dt * dt)
+    return (CMP3.advected_reflectivity(n1, z1) - CMP3.advected_reflectivity(n_ice, z_ice)) /
+           dt
+end
+
 # Two-moment ice carries no reflectivity field: pass the tendency through.
 @inline _convert_z_tendency(
     ::CMP.ParametersP3{FT, MOM}, out, ρ, n_ice, z_adv, dt,
@@ -260,26 +326,21 @@ end
 # of the advected variable, so the additive host update lands on
 # ρz_adv = ρ·√(n·z_ice) of the microphysics-updated moments (the outbound
 # transform of [`advected_reflectivity`](@ref)).
-@inline function _convert_z_tendency(
+@inline _convert_z_tendency(
     scheme::CMP.ParametersP3{FT, MOM}, out, ρ, n_ice, z_adv, dt,
-) where {FT, MOM <: CMP.ThreeMoment}
-    ρz_ice =
-        CMP3.reflectivity_from_advected(ρ * z_adv, ρ * n_ice, scheme.moments.n_presence)
-    z_ice = ρz_ice / ρ
-    n1 = max(zero(n_ice), n_ice + out.dn_ice_dt * dt)
-    z1 = max(zero(z_ice), z_ice + out.dz_ice_dt * dt)
-    dz_adv_dt = (sqrt(n1 * z1) - z_adv) / dt
-    return merge(out, (; dz_ice_dt = dz_adv_dt))
-end
+) where {FT, MOM <: CMP.ThreeMoment} = merge(
+    out,
+    (; dz_ice_dt = _dz_adv_dt(scheme, ρ, n_ice, z_adv, out.dn_ice_dt, out.dz_ice_dt, dt)),
+)
 
 # Fill the single-category feature-configuration P3 sedimentation velocities
 # (`ᶜwnᵢ`, `ᶜwᵢ`, and `ᶜwz` for the advected reflectivity under three-moment
 # ice) and the water/energy sedimentation fluxes. The liquid-on-ice mass
 # sediments with the whole-particle mass-weighted velocity as liquid-phase
 # condensate; the advected reflectivity carries no mass or energy.
-function _set_p3_velocities_and_fluxes!(Y, p, m::NonEquilibriumMicrophysics2M)
-    p3_n_categories(m) == 1 ||
-        error("2M+P3 n_categories > 1 sedimentation velocity fill is not yet wired")
+function _set_p3_velocities_and_fluxes!(
+    Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 1},
+) where {TM, MOM, LIQ}
     (; ᶜwₗ, ᶜwᵣ, ᶜwᵢ, ᶜwnᵢ, ᶜlogλ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
     (; ᶜΦ) = p.core
     (; ρ, ρq_lcl, ρq_rai, ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
@@ -323,6 +384,74 @@ function _set_p3_velocities_and_fluxes!(Y, p, m::NonEquilibriumMicrophysics2M)
         ) / ρ
     return nothing
 end
+
+# Two-category variant: per-category states, shapes, and weighted velocities
+# (`ᶜwᵢ_j`, `ᶜwnᵢ_j`, and `ᶜwz_j` under three-moment ice); the water/energy
+# fluxes accumulate over both categories. `ᶜlogλ` holds the category-1 slope.
+function _set_p3_velocities_and_fluxes!(
+    Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
+) where {TM, MOM, LIQ}
+    (; ᶜwₗ, ᶜwᵣ, ᶜlogλ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
+    (; ᶜΦ) = p.core
+    (; ρ, ρq_lcl, ρq_rai) = Y.c
+    cm2p = CAP.microphysics_2m_params(p.params)
+    thp = CAP.thermodynamics_params(p.params)
+    p3_ice = cm2p.ice
+    scheme = p3_ice.scheme
+    vp = p3_ice.terminal_velocity
+
+    @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵣ * ρq_rai) / ρ
+    @. ᶜwₕhₜ =
+        Geometry.WVector(
+            ᶜwₗ * ρq_lcl * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwₗ, ᶜu))) +
+            ᶜwᵣ * ρq_rai * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵣ, ᶜu))),
+        ) / ρ
+    for j in 1:2
+        ᶜρq_ice = getproperty(Y.c, Symbol(:ρq_ice_, j))
+        ᶜρn_ice = getproperty(Y.c, Symbol(:ρn_ice_, j))
+        ᶜρq_rim = getproperty(Y.c, Symbol(:ρq_rim_, j))
+        ᶜρb_rim = getproperty(Y.c, Symbol(:ρb_rim_, j))
+        ᶜρq_liq =
+            p3_predicts_liquid(m) ?
+            getproperty(Y.c, Symbol(:ρq_liq_on_ice_, j)) : (@. lazy(zero(ρ)))
+        ᶜρz_adv =
+            p3_three_moment(m) ? getproperty(Y.c, Symbol(:ρz_adv_, j)) :
+            (@. lazy(zero(ρ)))
+        ᶜwᵢ_j = getproperty(p.precomputed, Symbol(:ᶜwᵢ_, j))
+        ᶜwnᵢ_j = getproperty(p.precomputed, Symbol(:ᶜwnᵢ_, j))
+        ᶜstate = @. lazy(
+            _p3_state_from_volumetric(
+                scheme, max(0, ᶜρq_ice), max(0, ᶜρn_ice), max(0, ᶜρq_rim),
+                max(0, ᶜρb_rim), max(0, ᶜρq_liq), max(0, ᶜρz_adv),
+            ),
+        )
+        ᶜshape = @. lazy(CMP3.get_distribution_shape(ᶜstate))
+        if j == 1
+            @. ᶜlogλ = _p3_shape_logλ(ᶜshape)
+        end
+        @. ᶜwnᵢ_j = CMP3.ice_terminal_velocity_number_weighted(
+            vp, ρ, ᶜstate, ᶜshape; quad = p3_ice.quad,
+        )
+        @. ᶜwᵢ_j = CMP3.ice_terminal_velocity_mass_weighted(
+            vp, ρ, ᶜstate, ᶜshape; quad = p3_ice.quad,
+        )
+        if p3_three_moment(m)
+            ᶜwz_j = getproperty(p.precomputed, Symbol(:ᶜwz_, j))
+            @. ᶜwz_j =
+                CMP3.ice_terminal_velocity_reflectivity_weighted(vp, ρ, ᶜstate, ᶜshape)
+        end
+        @. ᶜwₜqₜ += Geometry.WVector(ᶜwᵢ_j * ᶜρq_ice + ᶜwᵢ_j * ᶜρq_liq) / ρ
+        @. ᶜwₕhₜ +=
+            Geometry.WVector(
+                ᶜwᵢ_j * ᶜρq_ice * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ_j, ᶜu))) +
+                ᶜwᵢ_j * ᶜρq_liq * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ_j, ᶜu))),
+            ) / ρ
+    end
+    return nothing
+end
+
+_set_p3_velocities_and_fluxes!(Y, p, m::NonEquilibriumMicrophysics2M) =
+    error("2M+P3 n_categories > 2 sedimentation velocity fill is not yet wired")
 
 function set_precipitation_velocities!(
     Y,
@@ -1262,41 +1391,69 @@ function _fill_2m_tendency_cache_gridmean!(
     ᶜq_rai = @. lazy(specific(Y.c.ρq_rai, Y.c.ρ))
     ᶜn_lcl = @. lazy(specific(Y.c.ρn_lcl, Y.c.ρ))
     ᶜn_rai = @. lazy(specific(Y.c.ρn_rai, Y.c.ρ))
-    # Get specific quantities (P3 ice)
-    ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
-    ᶜn_ice = @. lazy(specific(Y.c.ρn_ice, Y.c.ρ))
-    ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
-    ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
 
     # Compute the CloudMicrophysics-averaged microphysics tendency. With
     # `n_substeps == 1` this reduces to a single BMT call plus the mode's limiter;
     # `n_substeps > 1` averages the bulk tendency over `dt/n_substeps` substeps
     # (logλ held fixed) and returns the dt-averaged result, which the IMEX loop
     # sees as a constant explicit forcing.
-    if !p3_has_features(mp2m)
-        # Default single-category dry two-moment path: the flat positional entry
-        # packs the ice scalars and diagnoses the shape from `ᶜlogλ` internally.
-        @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
-            mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
-            ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+    if p3_n_categories(mp2m) == 1
+        # Get specific quantities (P3 ice)
+        ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
+        ᶜn_ice = @. lazy(specific(Y.c.ρn_ice, Y.c.ρ))
+        ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
+        ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
+        if !p3_has_features(mp2m)
+            # Default single-category dry two-moment path: the flat positional
+            # entry packs the ice scalars and diagnoses the shape from `ᶜlogλ`
+            # internally.
+            @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
+                mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT, ᶜq_tot,
+                ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+                dt, mp2m.n_substeps,
+            )
+        else
+            # Feature configurations build the per-cell state, solve the shape
+            # once, recover `ρz_ice` from the advected variable, and call the
+            # packed entry.
+            ᶜρ = Y.c.ρ
+            ᶜq_liq =
+                p3_predicts_liquid(mp2m) ?
+                (@. lazy(specific(Y.c.ρq_liq_on_ice, ᶜρ))) : (@. lazy(zero(ᶜρ)))
+            ᶜz_adv =
+                p3_three_moment(mp2m) ?
+                (@. lazy(specific(Y.c.ρz_adv, ᶜρ))) : (@. lazy(zero(ᶜρ)))
+            @. ᶜmp_tendency = _bmt_2mp3_packed_1cat(
+                mode, cm2p, thp, ᶜρ, ᶜT, ᶜq_tot, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
+                ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜq_liq, ᶜz_adv, dt, mp2m.n_substeps,
+            )
+        end
+    elseif p3_n_categories(mp2m) == 2
+        ᶜρ = Y.c.ρ
+        cat = ntuple(2) do j
+            ᶜq_ice = @. lazy(specific($(getproperty(Y.c, Symbol(:ρq_ice_, j))), ᶜρ))
+            ᶜn_ice = @. lazy(specific($(getproperty(Y.c, Symbol(:ρn_ice_, j))), ᶜρ))
+            ᶜq_rim = @. lazy(specific($(getproperty(Y.c, Symbol(:ρq_rim_, j))), ᶜρ))
+            ᶜb_rim = @. lazy(specific($(getproperty(Y.c, Symbol(:ρb_rim_, j))), ᶜρ))
+            ᶜq_liq =
+                p3_predicts_liquid(mp2m) ?
+                (@. lazy(
+                    specific($(getproperty(Y.c, Symbol(:ρq_liq_on_ice_, j))), ᶜρ),
+                )) : (@. lazy(zero(ᶜρ)))
+            ᶜz_adv =
+                p3_three_moment(mp2m) ?
+                (@. lazy(specific($(getproperty(Y.c, Symbol(:ρz_adv_, j))), ᶜρ))) :
+                (@. lazy(zero(ᶜρ)))
+            (ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜq_liq, ᶜz_adv)
+        end
+        @. ᶜmp_tendency = _bmt_2mp3_packed_2cat(
+            mode, cm2p, thp, ᶜρ, ᶜT, ᶜq_tot, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
+            cat[1][1], cat[1][2], cat[1][3], cat[1][4], cat[1][5], cat[1][6],
+            cat[2][1], cat[2][2], cat[2][3], cat[2][4], cat[2][5], cat[2][6],
             dt, mp2m.n_substeps,
         )
-    elseif p3_n_categories(mp2m) == 1
-        # Feature configurations build the per-cell state, solve the shape once,
-        # recover `ρz_ice` from the advected variable, and call the packed entry.
-        ᶜρ = Y.c.ρ
-        ᶜq_liq =
-            p3_predicts_liquid(mp2m) ?
-            (@. lazy(specific(Y.c.ρq_liq_on_ice, ᶜρ))) : (@. lazy(zero(ᶜρ)))
-        ᶜz_adv =
-            p3_three_moment(mp2m) ?
-            (@. lazy(specific(Y.c.ρz_adv, ᶜρ))) : (@. lazy(zero(ᶜρ)))
-        @. ᶜmp_tendency = _bmt_2mp3_packed_1cat(
-            mode, cm2p, thp, ᶜρ, ᶜT, ᶜq_tot, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
-            ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜq_liq, ᶜz_adv, dt, mp2m.n_substeps,
-        )
     else
-        error("2M+P3 n_categories > 1 tendency-cache fill is not yet wired")
+        error("2M+P3 n_categories > 2 tendency-cache fill is not yet wired")
     end
 
     # Aerosol activation source for the droplet number, mirroring the EDMF

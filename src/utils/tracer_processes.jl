@@ -45,7 +45,31 @@ sedimentation_velocity_name(ρχ_name) =
     # velocity; the advected reflectivity uses its own reflectivity-weighted
     # velocity `ᶜwz` (three-moment ice, single category).
     ρχ_name == @name(ρq_liq_on_ice) ? @name(ᶜwᵢ) :
-    ρχ_name == @name(ρz_adv) ? @name(ᶜwz) : nothing
+    ρχ_name == @name(ρz_adv) ? @name(ᶜwz) : _p3_category_velocity_name(ρχ_name)
+
+# Per-category sedimentation-velocity pairs for the `_j`-suffixed P3 fields
+# (n_categories > 1): each category's masses sediment with its own mass-weighted
+# velocity `ᶜwᵢ_j`, its number with `ᶜwnᵢ_j`, and its advected reflectivity with
+# `ᶜwz_j`. Two categories are wired; more are registered with their wiring.
+const p3_category_velocity_pairs = (
+    (@name(ρq_ice_1), @name(ᶜwᵢ_1)),
+    (@name(ρn_ice_1), @name(ᶜwnᵢ_1)),
+    (@name(ρq_rim_1), @name(ᶜwᵢ_1)),
+    (@name(ρb_rim_1), @name(ᶜwᵢ_1)),
+    (@name(ρq_liq_on_ice_1), @name(ᶜwᵢ_1)),
+    (@name(ρz_adv_1), @name(ᶜwz_1)),
+    (@name(ρq_ice_2), @name(ᶜwᵢ_2)),
+    (@name(ρn_ice_2), @name(ᶜwnᵢ_2)),
+    (@name(ρq_rim_2), @name(ᶜwᵢ_2)),
+    (@name(ρb_rim_2), @name(ᶜwᵢ_2)),
+    (@name(ρq_liq_on_ice_2), @name(ᶜwᵢ_2)),
+    (@name(ρz_adv_2), @name(ᶜwz_2)),
+)
+
+function _p3_category_velocity_name(ρχ_name)
+    matches = unrolled_filter(pair -> pair[1] == ρχ_name, p3_category_velocity_pairs)
+    return isempty(matches) ? nothing : matches[1][2]
+end
 
 """
     sgs_sedimentation_velocity_name(χ_name)
@@ -83,6 +107,7 @@ const gs_sedimenting_tracer_candidates = (
     @name(ρb_rim),
     @name(ρq_liq_on_ice),
     @name(ρz_adv),
+    unrolled_map(first, p3_category_velocity_pairs)...,
 )
 const gs_sedimenting_mass_candidates = (
     @name(ρq_lcl),
@@ -91,6 +116,10 @@ const gs_sedimenting_mass_candidates = (
     @name(ρq_rai),
     @name(ρq_sno),
     @name(ρq_liq_on_ice),
+    @name(ρq_ice_1),
+    @name(ρq_liq_on_ice_1),
+    @name(ρq_ice_2),
+    @name(ρq_liq_on_ice_2),
 )
 
 const sgs_sedimenting_tracer_candidates = (
@@ -186,10 +215,20 @@ that are not condensate masses (e.g. number concentrations).
 # the enthalpy/internal-energy coupling, even though it is advected and floored
 # with the cold-moment species.
 condensate_phase(name) =
-    (name == @name(ρq_lcl) || name == @name(ρq_rai) || name == @name(ρq_liq_on_ice)) ?
-    TD.Liquid() :
-    (name == @name(ρq_icl) || name == @name(ρq_ice) || name == @name(ρq_sno)) ?
-    TD.Ice() :
+    (
+        name == @name(ρq_lcl) ||
+        name == @name(ρq_rai) ||
+        name == @name(ρq_liq_on_ice) ||
+        name == @name(ρq_liq_on_ice_1) ||
+        name == @name(ρq_liq_on_ice_2)
+    ) ? TD.Liquid() :
+    (
+        name == @name(ρq_icl) ||
+        name == @name(ρq_ice) ||
+        name == @name(ρq_sno) ||
+        name == @name(ρq_ice_1) ||
+        name == @name(ρq_ice_2)
+    ) ? TD.Ice() :
     (name == @name(q_lcl) || name == @name(q_rai) || name == @name(q_liq_on_ice)) ?
     TD.Liquid() :
     (name == @name(q_icl) || name == @name(q_ice) || name == @name(q_sno)) ?

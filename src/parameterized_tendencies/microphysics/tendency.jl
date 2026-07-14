@@ -176,8 +176,32 @@ function microphysics_tendency!(Yₜ, Y, p, t, m::NonEquilibriumMicrophysics2M, 
     return nothing
 end
 
+# Apply the per-category `_j`-suffixed tendency fields to the matching
+# `_j`-suffixed prognostics. Under three-moment ice the `dz_ice_j_dt` slots hold
+# the advected-variable rates (see the cache fill).
+function _microphysics_tendency_p3_categories!(
+    Yₜ, Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
+) where {TM, MOM, LIQ}
+    (; ᶜmp_tendency) = p.precomputed
+    ρ = Y.c.ρ
+    for j in 1:2
+        gs(base) = getproperty(Yₜ.c, Symbol(base, :_, j))
+        td(base) = getproperty(ᶜmp_tendency, Symbol(base, :_, j, :_dt))
+        @. $(gs(:ρq_ice)) += ρ * $(td(:dq_ice))
+        @. $(gs(:ρn_ice)) += ρ * $(td(:dn_ice))
+        @. $(gs(:ρq_rim)) += ρ * $(td(:dq_rim))
+        @. $(gs(:ρb_rim)) += ρ * $(td(:db_rim))
+        if p3_predicts_liquid(m)
+            @. $(gs(:ρq_liq_on_ice)) += ρ * $(td(:dq_liq_on_ice))
+        end
+        if p3_three_moment(m)
+            @. $(gs(:ρz_adv)) += ρ * $(td(:dz_ice))
+        end
+    end
+    return nothing
+end
 function _microphysics_tendency_p3_categories!(Yₜ, Y, p, m::NonEquilibriumMicrophysics2M)
-    error("2M+P3 n_categories > 1 tendency application is not yet wired")
+    error("2M+P3 n_categories > 2 tendency application is not yet wired")
 end
 
 function microphysics_tendency!(Yₜ, Y, p, t,

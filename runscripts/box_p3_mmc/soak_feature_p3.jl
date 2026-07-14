@@ -9,7 +9,7 @@
 #
 # Usage:
 #   julia --project=.buildkite soak_feature_p3.jl <feature> <dt> <t_end> <checkpoint> [tag]
-#     feature    = three_moment | liquid | joint
+#     feature    = three_moment | liquid | ncat2 | joint
 #     dt         = e.g. "2secs"
 #     t_end      = e.g. "20mins"
 #     checkpoint = checkpoint frequency, e.g. "300secs"
@@ -25,8 +25,9 @@ checkpoint = length(ARGS) >= 4 ? ARGS[4] : "300secs"
 tag = length(ARGS) >= 5 ? ARGS[5] : feature
 
 # Feature model and the Jacobian mode the host contracts mandate:
-# three-moment ice runs the manual Jacobian; predicted liquid fraction and the
-# joint closure run the exact (ForwardDiff) Jacobian.
+# three-moment ice runs the manual Jacobian; predicted liquid fraction,
+# multiple categories, and the joint closure run the exact (ForwardDiff)
+# Jacobian.
 mp_model = if feature == "three_moment"
     CA.NonEquilibriumMicrophysics2M(;
         moments = :three_moment, tendency_mode = BMT.rosenbrock_manual(),
@@ -35,13 +36,17 @@ elseif feature == "liquid"
     CA.NonEquilibriumMicrophysics2M(;
         liquid = :predicted, tendency_mode = BMT.rosenbrock_exact(),
     )
+elseif feature == "ncat2"
+    CA.NonEquilibriumMicrophysics2M(;
+        n_categories = 2, tendency_mode = BMT.rosenbrock_exact(),
+    )
 elseif feature == "joint"
     CA.NonEquilibriumMicrophysics2M(;
         moments = :three_moment, liquid = :predicted,
         tendency_mode = BMT.rosenbrock_exact(),
     )
 else
-    error("unknown feature $feature (expected three_moment, liquid, or joint)")
+    error("unknown feature $feature (expected three_moment, liquid, ncat2, or joint)")
 end
 
 x_max = 96_000

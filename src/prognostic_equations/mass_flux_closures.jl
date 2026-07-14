@@ -249,41 +249,29 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     @. Y.c.ρq_lcl = max(FT(0), Y.c.ρq_lcl)
     @. Y.c.ρq_rai = max(FT(0), Y.c.ρq_rai)
     if m isa NonEquilibriumMicrophysics2M
-        p3_n_categories(m) == 1 ||
-            error("2M+P3 n_categories > 1 grid-mean constraints are not yet wired")
-        liq = p3_predicts_liquid(m)
-        @. Y.c.ρq_ice = max(FT(0), Y.c.ρq_ice)
         @. Y.c.ρn_lcl = max(FT(0), Y.c.ρn_lcl)
         @. Y.c.ρn_rai = max(FT(0), Y.c.ρn_rai)
-        @. Y.c.ρn_ice = max(FT(0), Y.c.ρn_ice)
-        @. Y.c.ρq_rim = max(FT(0), Y.c.ρq_rim)
-        @. Y.c.ρb_rim = max(FT(0), Y.c.ρb_rim)
-        # Rime is a sub-partition of the ice: bound the rime mass by the ice
-        # mass, and zero both rime moments where there is no ice mass or number.
-        @. Y.c.ρq_rim = ifelse(
-            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
-            min(Y.c.ρq_rim, Y.c.ρq_ice),
-            FT(0),
-        )
-        @. Y.c.ρb_rim = ifelse(
-            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
-            Y.c.ρb_rim,
-            FT(0),
-        )
-        # Liquid on ice is a cold-moment species floored here, but it is a
-        # liquid-phase condensate and joins the total-condensate rescale.
-        if liq
-            @. Y.c.ρq_liq_on_ice = max(FT(0), Y.c.ρq_liq_on_ice)
+        for j in 1:p3_n_categories(m)
+            _enforce_p3_category_constraints!(Y, m, j)
         end
-        # The advected reflectivity is not a mass: floor it, leave it out of the
-        # condensate rescale.
-        if p3_three_moment(m)
-            @. Y.c.ρz_adv = max(FT(0), Y.c.ρz_adv)
-        end
-        if liq
-            @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_liq_on_ice + Y.c.ρq_rai
+        # The condensate sum keeps the fixed summation order of the
+        # single-category layouts.
+        if p3_n_categories(m) == 1
+            if p3_predicts_liquid(m)
+                @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_liq_on_ice + Y.c.ρq_rai
+            else
+                @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
+            end
         else
-            @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
+            @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_rai
+            for j in 1:p3_n_categories(m)
+                ᶜρq_ice = getproperty(Y.c, Symbol(:ρq_ice_, j))
+                @. ρq_cond += ᶜρq_ice
+                if p3_predicts_liquid(m)
+                    ᶜρq_liq = getproperty(Y.c, Symbol(:ρq_liq_on_ice_, j))
+                    @. ρq_cond += ᶜρq_liq
+                end
+            end
         end
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl = max(FT(0), Y.c.ρq_icl)
@@ -298,17 +286,144 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     @. Y.c.ρq_lcl *= ratio
     @. Y.c.ρq_rai *= ratio
     if m isa NonEquilibriumMicrophysics2M
-        @. Y.c.ρq_ice *= ratio
-        @. Y.c.ρq_rim *= ratio
-        @. Y.c.ρb_rim *= ratio
-        if p3_predicts_liquid(m)
-            @. Y.c.ρq_liq_on_ice *= ratio
+        for j in 1:p3_n_categories(m)
+            _rescale_p3_category_masses!(Y, ratio, m, j)
         end
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl *= ratio
         @. Y.c.ρq_sno *= ratio
     end
     return nothing
+end
+
+# Grid-mean floors for one P3 ice category. The single-category layout uses the
+# unsuffixed names. Liquid on ice is a cold-moment species floored here, but it
+# is a liquid-phase condensate and joins the total-condensate rescale; the
+# advected reflectivity is not a mass and stays out of the rescale.
+function _enforce_p3_category_constraints!(Y, m::NonEquilibriumMicrophysics2M, j)
+    FT = eltype(Y.c.ρ)
+    suffix = p3_n_categories(m) == 1 ? "" : "_$j"
+    ᶜρq_ice = getproperty(Y.c, Symbol(:ρq_ice, suffix))
+    ᶜρn_ice = getproperty(Y.c, Symbol(:ρn_ice, suffix))
+    ᶜρq_rim = getproperty(Y.c, Symbol(:ρq_rim, suffix))
+    ᶜρb_rim = getproperty(Y.c, Symbol(:ρb_rim, suffix))
+    @. ᶜρq_ice = max(FT(0), ᶜρq_ice)
+    @. ᶜρn_ice = max(FT(0), ᶜρn_ice)
+    @. ᶜρq_rim = max(FT(0), ᶜρq_rim)
+    @. ᶜρb_rim = max(FT(0), ᶜρb_rim)
+    # Rime is a sub-partition of the ice: bound the rime mass by the ice mass,
+    # and zero both rime moments where there is no ice mass or number.
+    @. ᶜρq_rim = ifelse(
+        (ᶜρq_ice > ϵ_numerics(FT)) & (ᶜρn_ice > ϵ_numerics(FT)),
+        min(ᶜρq_rim, ᶜρq_ice),
+        FT(0),
+    )
+    @. ᶜρb_rim = ifelse(
+        (ᶜρq_ice > ϵ_numerics(FT)) & (ᶜρn_ice > ϵ_numerics(FT)),
+        ᶜρb_rim,
+        FT(0),
+    )
+    if p3_predicts_liquid(m)
+        ᶜρq_liq = getproperty(Y.c, Symbol(:ρq_liq_on_ice, suffix))
+        @. ᶜρq_liq = max(FT(0), ᶜρq_liq)
+    end
+    if p3_three_moment(m)
+        ᶜρz_adv = getproperty(Y.c, Symbol(:ρz_adv, suffix))
+        @. ᶜρz_adv = max(FT(0), ᶜρz_adv)
+    end
+    return nothing
+end
+
+# Apply the total-condensate rescale factor to one P3 ice category's masses.
+function _rescale_p3_category_masses!(Y, ratio, m::NonEquilibriumMicrophysics2M, j)
+    suffix = p3_n_categories(m) == 1 ? "" : "_$j"
+    ᶜρq_ice = getproperty(Y.c, Symbol(:ρq_ice, suffix))
+    ᶜρq_rim = getproperty(Y.c, Symbol(:ρq_rim, suffix))
+    ᶜρb_rim = getproperty(Y.c, Symbol(:ρb_rim, suffix))
+    @. ᶜρq_ice *= ratio
+    @. ᶜρq_rim *= ratio
+    @. ᶜρb_rim *= ratio
+    if p3_predicts_liquid(m)
+        ᶜρq_liq = getproperty(Y.c, Symbol(:ρq_liq_on_ice, suffix))
+        @. ᶜρq_liq *= ratio
+    end
+    return nothing
+end
+
+"""
+    merge_p3_categories!(Y, p, m)
+
+Collapse converged P3 ice categories through the host-callable
+`CMP3.merge_categories` sweep: per cell, build each category's state and shape
+from the prognostic variables and write back the merged ice mass, number, rime
+moments, and (under three-moment ice) the advected reflectivity of the merged
+moments. The liquid-on-ice mass is not part of the merge sweep; residual liquid
+on an emptied category drains to rain through the liquid-fraction process path.
+"""
+function merge_p3_categories!(
+    Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
+) where {TM, MOM, LIQ}
+    (; ᶜp3_merged) = p.precomputed
+    cm2p = CAP.microphysics_2m_params(p.params)
+    icp = cm2p.ice.inter_category
+    scheme = cm2p.ice.scheme
+    ρ = Y.c.ρ
+    cat = ntuple(2) do j
+        ρq_ice = getproperty(Y.c, Symbol(:ρq_ice_, j))
+        ρn_ice = getproperty(Y.c, Symbol(:ρn_ice_, j))
+        ρq_rim = getproperty(Y.c, Symbol(:ρq_rim_, j))
+        ρb_rim = getproperty(Y.c, Symbol(:ρb_rim_, j))
+        ρq_liq =
+            p3_predicts_liquid(m) ?
+            getproperty(Y.c, Symbol(:ρq_liq_on_ice_, j)) : (@. lazy(zero(ρ)))
+        ρz_adv =
+            p3_three_moment(m) ? getproperty(Y.c, Symbol(:ρz_adv_, j)) :
+            (@. lazy(zero(ρ)))
+        (ρq_ice, ρn_ice, ρq_rim, ρb_rim, ρq_liq, ρz_adv)
+    end
+    @. ᶜp3_merged = _p3_merge_cell(
+        icp, scheme,
+        cat[1][1], cat[1][2], cat[1][3], cat[1][4], cat[1][5], cat[1][6],
+        cat[2][1], cat[2][2], cat[2][3], cat[2][4], cat[2][5], cat[2][6],
+    )
+    for j in 1:2
+        vj = Val(j)
+        @. $(cat[j][1]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρq_ice)))
+        @. $(cat[j][2]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρn_ice)))
+        @. $(cat[j][3]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρq_rim)))
+        @. $(cat[j][4]) = _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρb_rim)))
+        if p3_three_moment(m)
+            @. $(cat[j][6]) = CMP3.advected_reflectivity(
+                _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρn_ice))),
+                _p3_merged_val(ᶜp3_merged, $vj, $(Val(:ρz_ice))),
+            )
+        end
+    end
+    return nothing
+end
+
+@inline _p3_merged_val(t, ::Val{j}, ::Val{f}) where {j, f} = getproperty(t[j], f)
+
+merge_p3_categories!(Y, p, m::NonEquilibriumMicrophysics2M) =
+    error("2M+P3 n_categories > 2 category merge is not yet wired")
+
+# Per-cell merge sweep for two categories: build the per-category states and
+# shapes and delegate to `CMP3.merge_categories`.
+@inline function _p3_merge_cell(
+    icp, scheme,
+    ρq_ice_1, ρn_ice_1, ρq_rim_1, ρb_rim_1, ρq_liq_1, ρz_adv_1,
+    ρq_ice_2, ρn_ice_2, ρq_rim_2, ρb_rim_2, ρq_liq_2, ρz_adv_2,
+)
+    s1 = _p3_state_from_volumetric(
+        scheme, max(0, ρq_ice_1), max(0, ρn_ice_1), max(0, ρq_rim_1),
+        max(0, ρb_rim_1), max(0, ρq_liq_1), max(0, ρz_adv_1),
+    )
+    s2 = _p3_state_from_volumetric(
+        scheme, max(0, ρq_ice_2), max(0, ρn_ice_2), max(0, ρq_rim_2),
+        max(0, ρb_rim_2), max(0, ρq_liq_2), max(0, ρz_adv_2),
+    )
+    shapes = (CMP3.get_distribution_shape(s1), CMP3.get_distribution_shape(s2))
+    return CMP3.merge_categories((s1, s2), shapes, icp)
 end
 
 # Private helper: clips prognostic updraft area fraction and vertical velocity,
@@ -381,6 +496,14 @@ function enforce_physical_constraints!(Y, p, t, atmos::AtmosModel)
     if atmos.microphysics_model isa
        Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
         enforce_grid_mean_microphysics_constraints!(Y, p, t)
+    end
+
+    # Post-sedimentation P3 category-merge sweep (n_categories > 1). This hook
+    # runs through `constrain_state!` after each state update, so the state
+    # already includes the sedimentation tendencies of the completed stage.
+    if atmos.microphysics_model isa NonEquilibriumMicrophysics2M &&
+       p3_n_categories(atmos.microphysics_model) > 1
+        merge_p3_categories!(Y, p, atmos.microphysics_model)
     end
 
     # EDMF updraft constraints: only active when the filter flag is enabled.
