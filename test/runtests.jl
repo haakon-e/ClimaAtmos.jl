@@ -87,6 +87,7 @@ if TEST_GROUP in ("parameterizations", "all")
     @safetestset "Cloud fraction tests" begin @time include("parameterized_tendencies/microphysics/cloud_fraction.jl") end
     @safetestset "SGS saturation tests" begin @time include("parameterized_tendencies/microphysics/sgs_saturation.jl") end
     @safetestset "BMT integration tests" begin @time include("parameterized_tendencies/microphysics/bmt_integration.jl") end
+    @safetestset "P3 feature configuration tests" begin @time include("parameterized_tendencies/microphysics/p3_features.jl") end
     @safetestset "Allocation tests" begin @time include("parameterized_tendencies/microphysics/allocations.jl") end
 
     # Chemistry tests

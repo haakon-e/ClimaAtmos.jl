@@ -51,7 +51,8 @@ function soak_diagnostics()
 end
 
 microphysics_model(mode::AbstractString) =
-    mode == "p3" ? CA.NonEquilibriumMicrophysics2M(; tendency_mode = BMT.rosenbrock_manual()) :
+    mode == "p3" ?
+    CA.NonEquilibriumMicrophysics2M(; tendency_mode = BMT.rosenbrock_manual()) :
     mode == "1m" ? CA.NonEquilibriumMicrophysics1M() :
     error("unknown microphysics mode $mode (expected \"p3\" or \"1m\")")
 
@@ -67,22 +68,32 @@ function build_step1_simulation(;
     checkpoint = "1days",
     check_nan_every = 1024,
     restart_file = nothing,
+    mp_model = nothing,
     FT = Float32,
 )
     context = CA.get_comms_context(Dict("device" => "auto"))
     y_max = x_max
     y_elem = x_elem
 
-    params = CA.ClimaAtmosParameters(
-        CA.CP.create_toml_dict(FT; override_file = TOML_OVERRIDE),
-    )
+    toml_dict = CA.CP.create_toml_dict(FT; override_file = TOML_OVERRIDE)
+    # The default microphysics model is built from `mode`; feature smokes pass a
+    # pre-built `mp_model`. A feature-on 2M+P3 model is threaded to the parameter
+    # constructor so the P3 scheme carries the moment/liquid/category selectors;
+    # the default and 1M paths build parameters without a model (unchanged).
+    mp = isnothing(mp_model) ? microphysics_model(mode) : mp_model
+    needs_model =
+        mp isa CA.NonEquilibriumMicrophysics2M && CA.p3_has_features(mp)
+    params =
+        needs_model ?
+        CA.ClimaAtmosParameters(toml_dict; microphysics_model = mp) :
+        CA.ClimaAtmosParameters(toml_dict)
 
     setup = CA.Setups.RCEMIPIIProfile_300()
     insolation = CA.RCEMIPIIInsolation()
     temperature = CA.Setups.surface_temperature_model(setup)
 
     model = CA.AtmosModel(;
-        microphysics_model = microphysics_model(mode),
+        microphysics_model = mp,
         cloud_model = CA.GridScaleCloud(),
         microphysics_tendency_timestepping = CA.Explicit(),
         tracer_nonnegativity_method = CA.TracerNonnegativityVaporConstraint{false}(),
@@ -117,7 +128,10 @@ function build_step1_simulation(;
         output_dir_style = "RemovePreexisting",
         aerosol_names,
         callback_kwargs = (; dt_rad = "1hours", check_nan_every),
-        diagnostics = CA.DiagnosticsConfig(; default = false, additional = soak_diagnostics()),
+        diagnostics = CA.DiagnosticsConfig(;
+            default = false,
+            additional = soak_diagnostics(),
+        ),
         jacobian = CA.ManualSparseJacobian(; approximate_solve_iters = 2),
         checkpoint_frequency = checkpoint,
         log_to_file = true,
