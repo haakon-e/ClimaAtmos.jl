@@ -602,13 +602,30 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
             @. ᶜq_liq = zero(eltype(ᶜT))
             @. ᶜq_ice = zero(eltype(ᶜT))
         else  # NonEquilibriumMicrophysics
-            @. ᶜq_liq =
-                max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
-            if microphysics_model isa NonEquilibriumMicrophysics2M
-                @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
-            else  # NonEquilibriumMicrophysics1M
-                @. ᶜq_ice =
-                    max(0, specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ))
+            if microphysics_model isa NonEquilibriumMicrophysics2M &&
+               p3_has_features(microphysics_model)
+                # Liquid on ice is liquid-phase condensate in the energy
+                # partition; the ice content sums the frozen ice categories.
+                ᶜρq_ice_tot = p3_total_ice_mass(Y, microphysics_model)
+                ᶜρq_liq_on_ice = p3_total_liq_on_ice_mass(Y, microphysics_model)
+                @. ᶜq_liq = max(
+                    0,
+                    specific(Y.c.ρq_lcl, Y.c.ρ) +
+                    specific(Y.c.ρq_rai, Y.c.ρ) +
+                    specific(ᶜρq_liq_on_ice, Y.c.ρ),
+                )
+                @. ᶜq_ice = max(0, specific(ᶜρq_ice_tot, Y.c.ρ))
+            else
+                @. ᶜq_liq =
+                    max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
+                if microphysics_model isa NonEquilibriumMicrophysics2M
+                    @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
+                else  # NonEquilibriumMicrophysics1M
+                    @. ᶜq_ice = max(
+                        0,
+                        specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ),
+                    )
+                end
             end
             # Clamp q_tot ≥ q_cond to ensure non-negative vapor (q_vap = q_tot - q_cond)
             @. ᶜq_tot_nonneg =

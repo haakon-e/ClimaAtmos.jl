@@ -179,7 +179,8 @@ function compute_∂T_∂θ!(dest, Y, p, thermo_params)
     else
         ᶜq_liq = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
         if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
-            ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
+            ᶜρq_ice = p3_total_ice_mass(Y, p.atmos.microphysics_model)
+            ᶜq_ice = @. lazy(specific(ᶜρq_ice, Y.c.ρ))
         else  # NonEquilibriumMicrophysics1M
             ᶜq_ice = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
         end
@@ -887,7 +888,8 @@ function _get_condensate_means_nonequil(Y, p, turbconv_model)
     else
         ᶜq_lcl_mean = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
         if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
-            ᶜq_ice_mean = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
+            ᶜρq_ice = p3_total_ice_mass(Y, p.atmos.microphysics_model)
+            ᶜq_ice_mean = @. lazy(specific(ᶜρq_ice, Y.c.ρ))
         else  # NonEquilibriumMicrophysics1M
             ᶜq_ice_mean = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
         end

@@ -80,6 +80,9 @@ function tracer_nonnegativity_vapor_tendency!(Yₜ, Y, p, t,
     q_tot = @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
     q_liq = @. lazy(specific(Y.c.ρq_lcl + Y.c.ρq_rai, Y.c.ρ))
     if microphysics_model isa NonEquilibriumMicrophysics2M
+        p3_n_categories(microphysics_model) == 1 || error(
+            "the tracer-nonnegativity vapor tendency is not wired for 2M+P3 n_categories > 1",
+        )
         q_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
         if p3_predicts_liquid(microphysics_model)
             # Liquid on ice is liquid-phase condensate: borrow it from vapor and

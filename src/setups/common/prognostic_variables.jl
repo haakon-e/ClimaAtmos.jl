@@ -82,14 +82,11 @@ end
 _p3_ice_mass_variables(
     ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 1},
 ) where {TM, MOM, LIQ} = (; ρq_ice = ρ * ps.q_ice)
+_p3_ice_mass_variables(
+    ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
+) where {TM, MOM, LIQ} = (; ρq_ice_1 = ρ * ps.q_ice, ρq_ice_2 = ρ * ps.q_ice)
 _p3_ice_mass_variables(ρ, ps, m::NonEquilibriumMicrophysics2M) =
-    _p3_suffixed(:ρq_ice, ρ * ps.q_ice, p3_n_categories(m))
-
-# `NamedTuple` with keys `<base>_1..<base>_N`, each set to `value`.
-@inline function _p3_suffixed(base::Symbol, value, ncat::Int)
-    pairs = ntuple(j -> Symbol(base, :_, j) => value, ncat)
-    return (; pairs...)
-end
+    error("2M+P3 n_categories > 2 prognostic fields are not yet wired")
 
 # ============================================================================
 # Precipitation dispatch
@@ -129,21 +126,39 @@ function _p3_cold_variables(
 end
 # `ρq_ice_j` is declared in `moisture_variables`; the remaining per-category
 # fields are declared here with matching `_j` suffixes.
-function _p3_cold_variables(ρ, ps, m::NonEquilibriumMicrophysics2M)
-    ncat = p3_n_categories(m)
-    liq = p3_predicts_liquid(m)
-    zm = p3_three_moment(m)
-    return mapreduce(merge, 1:ncat; init = (;)) do j
-        base = (;
-            Symbol(:ρn_ice_, j) => ρ * ps.n_ice,
-            Symbol(:ρq_rim_, j) => ρ * ps.q_rim,
-            Symbol(:ρb_rim_, j) => ρ * ps.b_rim,
-        )
-        liqf = liq ? (; Symbol(:ρq_liq_on_ice_, j) => ρ * ps.q_liq_on_ice) : (;)
-        zmf = zm ? (; Symbol(:ρz_adv_, j) => ρ * ps.z_adv) : (;)
-        (; base..., liqf..., zmf...)
-    end
+function _p3_cold_variables(
+    ρ, ps, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2},
+) where {TM, MOM, LIQ}
+    base = (;
+        ρn_ice_1 = ρ * ps.n_ice,
+        ρq_rim_1 = ρ * ps.q_rim,
+        ρb_rim_1 = ρ * ps.b_rim,
+        ρn_ice_2 = ρ * ps.n_ice,
+        ρq_rim_2 = ρ * ps.q_rim,
+        ρb_rim_2 = ρ * ps.b_rim,
+    )
+    return (;
+        base...,
+        _p3_liq_variables_2cat(ρ, ps, m)...,
+        _p3_z_variables_2cat(ρ, ps, m)...,
+    )
 end
+_p3_cold_variables(ρ, ps, m::NonEquilibriumMicrophysics2M) =
+    error("2M+P3 n_categories > 2 prognostic fields are not yet wired")
+
+_p3_liq_variables_2cat(
+    ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, :predicted},
+) where {TM, MOM} = (;
+    ρq_liq_on_ice_1 = ρ * ps.q_liq_on_ice,
+    ρq_liq_on_ice_2 = ρ * ps.q_liq_on_ice,
+)
+_p3_liq_variables_2cat(
+    ρ, ps, ::NonEquilibriumMicrophysics2M{TM, MOM, :none},
+) where {TM, MOM} = (;)
+_p3_z_variables_2cat(ρ, ps, ::NonEquilibriumMicrophysics2M{TM, :three_moment}) where {TM} =
+    (; ρz_adv_1 = ρ * ps.z_adv, ρz_adv_2 = ρ * ps.z_adv)
+_p3_z_variables_2cat(ρ, ps, ::NonEquilibriumMicrophysics2M{TM, :two_moment}) where {TM} =
+    (;)
 
 # Feature cold fields for the single-category layout, dispatched on the liquid
 # treatment and moment closure type parameters.

@@ -149,15 +149,22 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
                 Geometry.WVector(-(ᶜwₗ)) * specific(Y.c.ρq_lcl, Y.c.ρ),
             ),
         )
-        ρq_ice =
-            microphysics_model isa NonEquilibriumMicrophysics2M ?
-            Y.c.ρq_ice : Y.c.ρq_icl
-        ρq_iceₜ =
-            microphysics_model isa NonEquilibriumMicrophysics2M ?
-            Yₜ.c.ρq_ice : Yₜ.c.ρq_icl
-        @. ρq_iceₜ -= ᶜprecipdivᵥ(
-            ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(WVec(-(ᶜwᵢ)) * specific(ρq_ice, Y.c.ρ)),
+        # The 2M+P3 multi-category ice masses sediment per category below.
+        if !(
+            microphysics_model isa NonEquilibriumMicrophysics2M &&
+            p3_n_categories(microphysics_model) > 1
         )
+            ρq_ice =
+                microphysics_model isa NonEquilibriumMicrophysics2M ?
+                Y.c.ρq_ice : Y.c.ρq_icl
+            ρq_iceₜ =
+                microphysics_model isa NonEquilibriumMicrophysics2M ?
+                Yₜ.c.ρq_ice : Yₜ.c.ρq_icl
+            @. ρq_iceₜ -= ᶜprecipdivᵥ(
+                ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ *
+                ᶠright_bias(WVec(-(ᶜwᵢ)) * specific(ρq_ice, Y.c.ρ)),
+            )
+        end
     end
     if microphysics_model isa
        NonEquilibriumMicrophysics1M
@@ -190,15 +197,35 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
                 Geometry.WVector(-(ᶜwᵣ)) * specific(Y.c.ρq_rai, Y.c.ρ),
             ),
         )
-        (; ρ, ρn_ice, ρq_rim, ρb_rim) = Y.c
-        ᶜwnᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwnᵢ))
-        ᶜwᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwᵢ))
+        ρ = Y.c.ρ
         ᶠρ = @. lazy(ᶠinterp(ρ * ᶜJ) / ᶠJ)
+        if p3_n_categories(microphysics_model) == 1
+            (; ρn_ice, ρq_rim, ρb_rim) = Y.c
+            ᶜwnᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwnᵢ))
+            ᶜwᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwᵢ))
 
-        # Note: `ρq_ice` is handled above, in `microphysics_model isa NonEquilibriumMicrophysics`
-        @. Yₜ.c.ρn_ice -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwnᵢ * specific(ρn_ice, ρ)))
-        @. Yₜ.c.ρq_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρq_rim, ρ)))
-        @. Yₜ.c.ρb_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρb_rim, ρ)))
+            # Note: `ρq_ice` is handled above, in `microphysics_model isa NonEquilibriumMicrophysics`
+            @. Yₜ.c.ρn_ice -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwnᵢ * specific(ρn_ice, ρ)))
+            @. Yₜ.c.ρq_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρq_rim, ρ)))
+            @. Yₜ.c.ρb_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρb_rim, ρ)))
+            if p3_predicts_liquid(microphysics_model)
+                # Liquid on ice sediments with the whole-particle mass-weighted
+                # velocity.
+                @. Yₜ.c.ρq_liq_on_ice -= ᶜprecipdivᵥ(
+                    ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(Y.c.ρq_liq_on_ice, ρ)),
+                )
+            end
+            if p3_three_moment(microphysics_model)
+                # The advected reflectivity sediments with the
+                # reflectivity-weighted velocity.
+                ᶜwz = @. lazy(Geometry.WVector(p.precomputed.ᶜwz))
+                @. Yₜ.c.ρz_adv -= ᶜprecipdivᵥ(
+                    ᶠρ * ᶠright_bias(- ᶜwz * specific(Y.c.ρz_adv, ρ)),
+                )
+            end
+        else
+            _implicit_p3_category_sedimentation!(Yₜ, Y, p, microphysics_model, ᶠρ)
+        end
     end
 
     vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
@@ -216,3 +243,42 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     @. Yₜ.f.u₃ += rst_u₃
     return nothing
 end
+
+# Per-category implicit sedimentation for the 2M+P3 multi-category
+# configuration: each category's masses use its own mass-weighted velocity, its
+# number the number-weighted velocity, and its advected reflectivity the
+# reflectivity-weighted velocity.
+function _implicit_p3_category_sedimentation!(
+    Yₜ, Y, p, m::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2}, ᶠρ,
+) where {TM, MOM, LIQ}
+    ρ = Y.c.ρ
+    for j in 1:2
+        gs(base) = getproperty(Y.c, Symbol(base, :_, j))
+        gst(base) = getproperty(Yₜ.c, Symbol(base, :_, j))
+        ᶜwᵢ_j = @. lazy(Geometry.WVector($(getproperty(p.precomputed, Symbol(:ᶜwᵢ_, j)))))
+        ᶜwnᵢ_j =
+            @. lazy(Geometry.WVector($(getproperty(p.precomputed, Symbol(:ᶜwnᵢ_, j)))))
+        @. $(gst(:ρq_ice)) -=
+            ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ_j * specific($(gs(:ρq_ice)), ρ)))
+        @. $(gst(:ρn_ice)) -=
+            ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwnᵢ_j * specific($(gs(:ρn_ice)), ρ)))
+        @. $(gst(:ρq_rim)) -=
+            ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ_j * specific($(gs(:ρq_rim)), ρ)))
+        @. $(gst(:ρb_rim)) -=
+            ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ_j * specific($(gs(:ρb_rim)), ρ)))
+        if p3_predicts_liquid(m)
+            @. $(gst(:ρq_liq_on_ice)) -= ᶜprecipdivᵥ(
+                ᶠρ * ᶠright_bias(- ᶜwᵢ_j * specific($(gs(:ρq_liq_on_ice)), ρ)),
+            )
+        end
+        if p3_three_moment(m)
+            ᶜwz_j =
+                @. lazy(Geometry.WVector($(getproperty(p.precomputed, Symbol(:ᶜwz_, j)))))
+            @. $(gst(:ρz_adv)) -=
+                ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwz_j * specific($(gs(:ρz_adv)), ρ)))
+        end
+    end
+    return nothing
+end
+_implicit_p3_category_sedimentation!(Yₜ, Y, p, m::NonEquilibriumMicrophysics2M, ᶠρ) =
+    error("2M+P3 n_categories > 2 sedimentation is not yet wired")

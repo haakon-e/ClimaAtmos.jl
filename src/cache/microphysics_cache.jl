@@ -146,6 +146,34 @@ end
 
 @inline _p3_shape_logλ(shape::CMP3.P3Shape) = shape.logλ
 
+"""
+    p3_total_ice_mass(Y, m)
+
+Total P3 frozen ice mass concentration for the configuration: the unsuffixed
+`ρq_ice` field for a single category, the sum of the per-category fields (as a
+lazy broadcast) for `n_categories = 2`.
+"""
+p3_total_ice_mass(Y, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 1}) where {TM, MOM, LIQ} =
+    Y.c.ρq_ice
+p3_total_ice_mass(Y, ::NonEquilibriumMicrophysics2M{TM, MOM, LIQ, 2}) where {TM, MOM, LIQ} =
+    @. lazy(Y.c.ρq_ice_1 + Y.c.ρq_ice_2)
+
+"""
+    p3_total_liq_on_ice_mass(Y, m)
+
+Total P3 liquid-on-ice mass concentration for the configuration; a lazy zero
+when the predicted-liquid treatment is off.
+"""
+p3_total_liq_on_ice_mass(
+    Y, ::NonEquilibriumMicrophysics2M{TM, MOM, :none},
+) where {TM, MOM} = @. lazy(zero(Y.c.ρ))
+p3_total_liq_on_ice_mass(
+    Y, ::NonEquilibriumMicrophysics2M{TM, MOM, :predicted, 1},
+) where {TM, MOM} = Y.c.ρq_liq_on_ice
+p3_total_liq_on_ice_mass(
+    Y, ::NonEquilibriumMicrophysics2M{TM, MOM, :predicted, 2},
+) where {TM, MOM} = @. lazy(Y.c.ρq_liq_on_ice_1 + Y.c.ρq_liq_on_ice_2)
+
 # Build a per-cell `P3State` from the volumetric prognostic ice variables for
 # the configuration, recovering `ρz_ice` from the advected `ρz_adv` under
 # three-moment ice. Dispatches on the P3 scheme's moment and liquid treatments;
