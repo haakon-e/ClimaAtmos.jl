@@ -426,6 +426,9 @@ function set_precipitation_velocities!(
     args⁰ = (p3_ice.terminal_velocity, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰)
     @. ᶜwnᵢ⁰ = CMP3.ice_terminal_velocity_number_weighted(args⁰...; quad = p3_ice.quad)
     @. ᶜwᵢ⁰ = CMP3.ice_terminal_velocity_mass_weighted(args⁰...; quad = p3_ice.quad)
+    # Bound the mass- to number-weighted fall-speed ratio; see the grid-mean
+    # path. TODO: move the ratio to ClimaParams.
+    @. ᶜwnᵢ⁰ = max(ᶜwnᵢ⁰, ᶜwᵢ⁰ / 2)
 
     # Per-subdomain P3 state + velocities
     for j in 1:n
@@ -445,6 +448,7 @@ function set_precipitation_velocities!(
             p3_ice.terminal_velocity, ᶜρʲs.:($$j), ᶜstate_p3ʲ, ᶜlogλʲs.:($$j);
             quad = p3_ice.quad,
         )
+        @. ᶜwnᵢʲs.:($$j) = max(ᶜwnᵢʲs.:($$j), ᶜwᵢʲs.:($$j) / 2)
     end
 
     # Grid-mean mass-weighted ice velocity = ρa·q_ice-weighted average
@@ -609,6 +613,11 @@ function set_precipitation_velocities!(
     args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
     @. ᶜwnᵢ = CMP3.ice_terminal_velocity_number_weighted(args...; quad = p3_ice.quad)
     @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; quad = p3_ice.quad)
+    # Bound the mass- to number-weighted fall-speed ratio by raising the number
+    # fall speed, so differential sedimentation cannot separate ice mass from
+    # ice number by more than the ratio per fall distance. The mass flux is
+    # unchanged. TODO: move the ratio to ClimaParams.
+    @. ᶜwnᵢ = max(ᶜwnᵢ, ᶜwᵢ / 2)
 
     # compute their contributions to energy and total water advection
     @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
