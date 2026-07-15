@@ -126,13 +126,14 @@ function set_p3_logλ!(
 end
 function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2M, _)
     (; ᶜlogλ) = p.precomputed
-    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
+    (; ρ, ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
     cm2p = CAP.microphysics_2m_params(p.params)
     p3_ice = cm2p.ice
     ᶜstate_p3 = @. lazy(
         CMP3.state_from_prognostic(
             p3_ice.scheme,
-            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+            max(0, ρq_ice / ρ), max(0, ρn_ice / ρ),
+            max(0, ρq_rim / ρ), max(0, ρb_rim / ρ),
         ),
     )
     @. ᶜlogλ = CMP3.get_distribution_logλ(ᶜstate_p3)
@@ -603,7 +604,8 @@ function set_precipitation_velocities!(
     set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
     ᶜstate_p3 = @. lazy(
         CMP3.state_from_prognostic(p3_ice.scheme,
-            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+            max(0, ρq_ice / ρ), max(0, ρn_ice / ρ),
+            max(0, ρq_rim / ρ), max(0, ρb_rim / ρ),
         ),
     )
     args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
