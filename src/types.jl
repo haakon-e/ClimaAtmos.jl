@@ -32,9 +32,13 @@ end
 # `Int`.
 struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode, MOM, LIQ, NCAT} <:
        AbstractMicrophysicsModel
-    "method for computing the bulk microphysics tendencies"
+    """
+    method for computing the bulk microphysics tendencies
+    """
     tendency_mode::TM
-    "number of bulk-tendency substeps for the mode's implicit averaging"
+    """
+    number of bulk-tendency substeps for the mode's implicit averaging
+    """
     n_substeps::Int
 end
 """
@@ -47,9 +51,10 @@ Two-moment warm rain with P3 ice. The P3 feature selectors `moments`
 construction and carried as type parameters. The default selects the dry,
 two-moment, single-category scheme.
 
-The predicted-liquid-fraction and multi-category configurations require the exact
-(ForwardDiff) Rosenbrock Jacobian; `rosenbrock_manual()` is unsupported there and
-throws at construction. The provisional `tendency_mode` default is
+The multi-category and joint three-moment predicted-liquid configurations require
+the exact (ForwardDiff) Rosenbrock Jacobian; `rosenbrock_manual()` is unsupported
+there and throws at construction. Single-category two-moment predicted liquid has
+a manual Jacobian tier. The provisional `tendency_mode` default is
 `rosenbrock_manual()`.
 """
 function NonEquilibriumMicrophysics2M(;
@@ -65,13 +70,14 @@ function NonEquilibriumMicrophysics2M(;
         throw(ArgumentError("`liquid` must be :none or :predicted, got $liquid"))
     1 <= n_categories <= 4 ||
         throw(ArgumentError("`n_categories` must be in 1:4, got $n_categories"))
-    requires_exact = liquid === :predicted || n_categories > 1
+    requires_exact =
+        n_categories > 1 || (liquid === :predicted && moments === :three_moment)
     if requires_exact &&
        tendency_mode isa BMT.RosenbrockAverage &&
        tendency_mode.jacobian isa BMT.ManualJacobian
         throw(
             ArgumentError(
-                "2M+P3 predicted liquid fraction and n_categories > 1 require the exact Jacobian; use BMT.rosenbrock_exact() (rosenbrock_manual() is unsupported)",
+                "2M+P3 multi-category and joint three-moment predicted-liquid configurations require the exact Jacobian; use BMT.rosenbrock_exact() (rosenbrock_manual() is unsupported)",
             ),
         )
     end
@@ -730,6 +736,7 @@ Create a PrognosticEDMFX model with the specified number of updrafts, TKE config
   - `n_updrafts::Int`: Number of updraft subdomains
 
   - `prognostic_tke::Bool`: Whether to use prognostic TKE (true) or diagnostic TKE (false)
+
   - `area_fraction`: "Small" area fraction threshold, is the `a_half` argument in `sgs_weight_function`
 
       + Note: Float type is inferred from this value

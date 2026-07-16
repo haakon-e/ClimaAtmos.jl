@@ -37,12 +37,20 @@ const NE2M = CA.NonEquilibriumMicrophysics2M
         @test_throws ArgumentError NE2M(; n_categories = 0)
         @test_throws ArgumentError NE2M(; n_categories = 5)
 
-        # predicted liquid and n_categories > 1 require the exact Jacobian
-        @test_throws ArgumentError NE2M(;
-            liquid = :predicted, tendency_mode = BMT.rosenbrock_manual(),
-        )
+        # multi-category and joint three-moment predicted liquid require the
+        # exact Jacobian
         @test_throws ArgumentError NE2M(;
             n_categories = 2, tendency_mode = BMT.rosenbrock_manual(),
+        )
+        @test_throws ArgumentError NE2M(;
+            moments = :three_moment, liquid = :predicted,
+            tendency_mode = BMT.rosenbrock_manual(),
+        )
+        # single-category two-moment predicted liquid runs the manual Jacobian
+        @test CA.p3_predicts_liquid(
+            NE2M(;
+                liquid = :predicted, tendency_mode = BMT.rosenbrock_manual(),
+            ),
         )
         # three-moment ice runs the manual Jacobian
         @test CA.p3_moments(

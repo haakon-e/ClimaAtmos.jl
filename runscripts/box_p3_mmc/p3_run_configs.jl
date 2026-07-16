@@ -16,7 +16,7 @@ function p3_run_model(run::AbstractString)
         )
     elseif run == "F-lq"
         return CA.NonEquilibriumMicrophysics2M(;
-            liquid = :predicted, tendency_mode = BMT.rosenbrock_exact(),
+            liquid = :predicted, tendency_mode = BMT.rosenbrock_manual(),
         )
     elseif run == "F-j"
         return CA.NonEquilibriumMicrophysics2M(;
