@@ -774,6 +774,26 @@ function AtmosTurbconv(config::AtmosConfig, params, ::Type{FT}) where {FT}
             error("Unknown edmfx_scale_blending method: $(pa["edmfx_scale_blending"])")
         end
 
+    horizontal_mixing_length_model =
+        if pa["edmfx_horizontal_mixing_length_model"] == "SharedVertical"
+            HorizontalMixingLengthSharedVertical()
+        elseif pa["edmfx_horizontal_mixing_length_model"] == "UnsuppressedStable"
+            HorizontalMixingLengthUnsuppressedStable()
+        elseif pa["edmfx_horizontal_mixing_length_model"] == "Unsuppressed"
+            HorizontalMixingLengthUnsuppressed()
+        elseif pa["edmfx_horizontal_mixing_length_model"] == "HorizontalShear"
+            HorizontalMixingLengthHorizontalShear()
+        elseif pa["edmfx_horizontal_mixing_length_model"] == "ScottiFilter"
+            HorizontalMixingLengthScottiFilter()
+        else
+            error(
+                "Unknown edmfx_horizontal_mixing_length_model: \
+                 $(pa["edmfx_horizontal_mixing_length_model"]). Valid options \
+                 are: SharedVertical, UnsuppressedStable, Unsuppressed, \
+                 HorizontalShear, ScottiFilter.",
+            )
+        end
+
     edmfx_model = EDMFXModel(;
         entr_model = get_entrainment_model(pa),
         detr_model = get_detrainment_model(pa),
@@ -785,6 +805,7 @@ function AtmosTurbconv(config::AtmosConfig, params, ::Type{FT}) where {FT}
         horizontal_diffusion = pa["edmfx_horizontal_diffusion"],
         filter = pa["edmfx_filter"],
         scale_blending_method,
+        horizontal_mixing_length_model,
     )
 
     n = pa["smagorinsky_lilly"]

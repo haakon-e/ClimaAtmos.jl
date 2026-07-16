@@ -425,6 +425,9 @@ advection_test:
 edmfx_scale_blending:
   help: "Method for blending physical scales in EDMFX mixing length calculation. [`SmoothMinimum` (default), `HardMinimum`]"
   value: "SmoothMinimum"
+edmfx_horizontal_mixing_length_model:
+  help: "Mixing-length inputs used by the EDMFX horizontal eddy-diffusivity closure. [`SharedVertical` (default), `UnsuppressedStable`, `Unsuppressed`, `HorizontalShear`, `ScottiFilter`]"
+  value: "SharedVertical"
 edmfx_filter:
   help: "If set to true, it switches on the relaxation of negative velocity in EDMFX.  [`true`, `false` (default)]"
   value: false

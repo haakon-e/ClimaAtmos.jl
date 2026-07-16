@@ -747,6 +747,27 @@ struct SmoothMinimumBlending <: AbstractScaleBlendingMethod end
 struct HardMinimumBlending <: AbstractScaleBlendingMethod end
 Base.broadcastable(x::AbstractScaleBlendingMethod) = tuple(x)
 
+"""
+    AbstractHorizontalMixingLengthModel
+
+Selects which mixing-length inputs `set_horizontal_diffusivities!` feeds to the
+TKE-based closure on the horizontal path. Each concrete type is an input swap
+on the same pointwise closure (`mixing_length_lopez_gomez_2020`), differing only
+in the stability, production, strain, and grid-scale slots.
+"""
+abstract type AbstractHorizontalMixingLengthModel end
+struct HorizontalMixingLengthSharedVertical <:
+       AbstractHorizontalMixingLengthModel end
+struct HorizontalMixingLengthUnsuppressedStable <:
+       AbstractHorizontalMixingLengthModel end
+struct HorizontalMixingLengthUnsuppressed <:
+       AbstractHorizontalMixingLengthModel end
+struct HorizontalMixingLengthHorizontalShear <:
+       AbstractHorizontalMixingLengthModel end
+struct HorizontalMixingLengthScottiFilter <:
+       AbstractHorizontalMixingLengthModel end
+Base.broadcastable(x::AbstractHorizontalMixingLengthModel) = tuple(x)
+
 struct AtmosNumerics{EN_UP, TR_UP, ED_UP, SG_UP, ED_TR_UP, TDC, RR, LIM, DM, HD}
     # Enable specific upwinding schemes for specific equations
     energy_q_tot_upwinding::EN_UP
@@ -814,6 +835,7 @@ struct EDMFXModel{
     ESMF <: ValTF, ESDF <: ValTF, ESDFH <: ValTF, ENP <: ValTF, EVD <: ValTF,
     EHD <: ValTF, EF <: ValTF,
     SBM <: AbstractScaleBlendingMethod,
+    HMLM <: AbstractHorizontalMixingLengthModel,
 }
     entr_model::EEM
     detr_model::EDM
@@ -825,6 +847,7 @@ struct EDMFXModel{
     horizontal_diffusion::EHD
     filter::EF
     scale_blending_method::SBM
+    horizontal_mixing_length_model::HMLM
 end
 
 
@@ -841,6 +864,7 @@ function EDMFXModel(;
     horizontal_diffusion::Union{Bool, ValTF} = false,
     filter::Union{Bool, ValTF} = false,
     scale_blending_method,
+    horizontal_mixing_length_model = HorizontalMixingLengthSharedVertical(),
     kwargs...,
 )
     parse_val_tf(x::Bool) = Val(x)
@@ -857,6 +881,7 @@ function EDMFXModel(;
         parse_val_tf(horizontal_diffusion),
         parse_val_tf(filter),
         scale_blending_method,
+        horizontal_mixing_length_model,
     )
 end
 

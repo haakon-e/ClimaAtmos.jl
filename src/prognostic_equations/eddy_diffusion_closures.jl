@@ -867,19 +867,177 @@ end
 Compute and cache the horizontal eddy viscosity `ᶜK_u_h` and eddy diffusivity
 `ᶜK_h_h` of the TKE-based closure, with the mixing length capped by the
 horizontal node spacing, `l_h = min(l_phys, Δx_h)`.
+
+Dispatches on `p.atmos.edmfx_model.horizontal_mixing_length_model`. Each variant
+is an input swap on the same pointwise closure, routed through the oriented-input
+method that mirrors [`ᶜmixing_length`](@ref).
 """
-function set_horizontal_diffusivities!(Y, p)
+set_horizontal_diffusivities!(Y, p) = set_horizontal_diffusivities!(
+    Y,
+    p,
+    p.atmos.edmfx_model.horizontal_mixing_length_model,
+)
+
+"""
+    set_horizontal_diffusivities!(Y, p, ᶜN²_stab, ᶜN²_prod, ᶜstrain, grid_scale)
+
+Write `ᶜK_u_h` and `ᶜK_h_h` from the TKE-based mixing-length closure with the
+oriented inputs supplied by a horizontal mixing-length variant: `ᶜN²_stab`
+feeds the stability scale `l_N` and the turbulent Prandtl number, `ᶜN²_prod`
+the TKE production-dissipation balance, `ᶜstrain` the strain in that balance
+and in the Prandtl number, and `grid_scale` the mixing-length cap. Mirrors
+[`ᶜmixing_length`](@ref) with the same scratch usage and closure call.
+"""
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ᶜN²_stab,
+    ᶜN²_prod,
+    ᶜstrain,
+    grid_scale,
+)
     (; params) = p
-    (; ᶜK_u_h, ᶜK_h_h, ᶜN²_eff, ᶜstrain_rate_norm) = p.precomputed
+    (; ᶜK_u_h, ᶜK_h_h) = p.precomputed
+    (; ustar, obukhov_length) = p.precomputed.sfc_conditions
     turbconv_params = CAP.turbconv_params(params)
-    Δx_h = horizontal_filter_scale(axes(Y.c))
-    ᶜl_h = ᶜmixing_length(Y, p; grid_scale = Δx_h)
+    sf_params = CAP.surface_fluxes_params(params)
+    vkc = CAP.von_karman_const(params)
+    ᶜz = Fields.coordinate_field(Y.c).z
+    z_sfc = Fields.level(Fields.coordinate_field(Y.f).z, Fields.half)
     ᶜtke = @. lazy(specific(Y.c.ρtke, Y.c.ρ))
+    sfc_tke = Fields.level(ᶜtke, 1)
+
+    ᶜprandtl_nvec = p.scratch.ᶜtemp_scalar_5
+    @. ᶜprandtl_nvec = turbulent_prandtl_number(params, ᶜN²_stab, ᶜstrain)
+
+    ᶜl_h = @. lazy(
+        get_mixing_length_field(
+            mixing_length_lopez_gomez_2020(
+                turbconv_params,
+                sf_params,
+                vkc,
+                ustar,
+                ᶜz,
+                z_sfc,
+                grid_scale,
+                sfc_tke,
+                ᶜN²_stab,
+                ᶜN²_prod,
+                ᶜtke,
+                obukhov_length,
+                ᶜstrain,
+                ᶜprandtl_nvec,
+                p.atmos.edmfx_model.scale_blending_method,
+            ),
+            Val{:master}(),
+        ),
+    )
     @. ᶜK_u_h = eddy_viscosity(turbconv_params, ᶜtke, ᶜl_h)
-    ᶜprandtl_nvec =
-        @. lazy(turbulent_prandtl_number(params, ᶜN²_eff, ᶜstrain_rate_norm))
     @. ᶜK_h_h = eddy_diffusivity(ᶜK_u_h, ᶜprandtl_nvec)
     return nothing
+end
+
+# C0: the vertically-derived stability, production, strain, and horizontal
+# grid-scale cap, unchanged.
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ::HorizontalMixingLengthSharedVertical,
+)
+    (; ᶜN²_eff, ᶜbuoygrad, ᶜstrain_rate_norm) = p.precomputed
+    Δx_h = horizontal_filter_scale(axes(Y.c))
+    set_horizontal_diffusivities!(
+        Y,
+        p,
+        ᶜN²_eff,
+        ᶜbuoygrad,
+        ᶜstrain_rate_norm,
+        Δx_h,
+    )
+end
+
+# C1a: drop the stable-side vertical throttles from the horizontal path.
+# min(N², 0) leaves the unstable inputs unchanged (identical to C0 in
+# unstable air) and, where stable, makes l_N revert to the wall distance
+# and the Prandtl number to its neutral value.
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ::HorizontalMixingLengthUnsuppressedStable,
+)
+    (; ᶜN²_eff, ᶜbuoygrad, ᶜstrain_rate_norm) = p.precomputed
+    Δx_h = horizontal_filter_scale(axes(Y.c))
+    ᶜN²_stab = @. lazy(min(ᶜN²_eff, 0))
+    ᶜN²_prod = @. lazy(min(ᶜbuoygrad, 0))
+    set_horizontal_diffusivities!(
+        Y,
+        p,
+        ᶜN²_stab,
+        ᶜN²_prod,
+        ᶜstrain_rate_norm,
+        Δx_h,
+    )
+end
+
+# C1: remove the buoyancy inputs on both sides. The Prandtl number reverts to
+# its neutral value and the production-dissipation balance keeps only shear.
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ::HorizontalMixingLengthUnsuppressed,
+)
+    (; ᶜstrain_rate_norm) = p.precomputed
+    Δx_h = horizontal_filter_scale(axes(Y.c))
+    ᶜzero = @. lazy(zero(ᶜstrain_rate_norm))
+    set_horizontal_diffusivities!(
+        Y,
+        p,
+        ᶜzero,
+        ᶜzero,
+        ᶜstrain_rate_norm,
+        Δx_h,
+    )
+end
+
+# C4: C1a with the horizontal strain norm added to the production balance and
+# the Prandtl-number Richardson denominator.
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ::HorizontalMixingLengthHorizontalShear,
+)
+    (; ᶜu, ᶜN²_eff, ᶜbuoygrad, ᶜstrain_rate_norm, ᶜstrain_rate_norm_h) =
+        p.precomputed
+    Δx_h = horizontal_filter_scale(axes(Y.c))
+    # Materialized on its own: horizontal-spectral and vertical-stencil
+    # operators do not fuse in one broadcast.
+    ᶜstrain_rate_h = compute_strain_rate_center_horizontal(ᶜu)
+    @. ᶜstrain_rate_norm_h = norm_sqr(ᶜstrain_rate_h)
+    ᶜN²_stab = @. lazy(min(ᶜN²_eff, 0))
+    ᶜN²_prod = @. lazy(min(ᶜbuoygrad, 0))
+    ᶜstrain = @. lazy(ᶜstrain_rate_norm + ᶜstrain_rate_norm_h)
+    set_horizontal_diffusivities!(Y, p, ᶜN²_stab, ᶜN²_prod, ᶜstrain, Δx_h)
+end
+
+# C3: C0 with the Scotti-Meneveau-Lilly effective scale as the mixing-length
+# cap in place of the horizontal node spacing.
+function set_horizontal_diffusivities!(
+    Y,
+    p,
+    ::HorizontalMixingLengthScottiFilter,
+)
+    (; ᶜN²_eff, ᶜbuoygrad, ᶜstrain_rate_norm) = p.precomputed
+    Δx_h = horizontal_filter_scale(axes(Y.c))
+    ᶜΔz = Fields.Δz_field(axes(Y.c))
+    grid_scale = @. lazy(scotti_filter_scale(Δx_h, ᶜΔz))
+    set_horizontal_diffusivities!(
+        Y,
+        p,
+        ᶜN²_eff,
+        ᶜbuoygrad,
+        ᶜstrain_rate_norm,
+        grid_scale,
+    )
 end
 
 """

@@ -200,6 +200,8 @@ function precomputed_quantities(Y, atmos)
                 # Horizontal eddy viscosity/diffusivity of the TKE-based
                 # closure, with the mixing length capped by the horizontal
                 # node spacing; written by `set_horizontal_diffusivities!`.
+                # ᶜstrain_rate_norm_h holds the squared horizontal strain norm
+                # used by the HorizontalShear mixing-length variant.
                 (
                     atmos.edmfx_model.sgs_diffusive_flux_horizontal isa
                     Val{true} ||
@@ -207,6 +209,7 @@ function precomputed_quantities(Y, atmos)
                     (;
                         ᶜK_u_h = similar(Y.c, FT),
                         ᶜK_h_h = similar(Y.c, FT),
+                        ᶜstrain_rate_norm_h = similar(Y.c, FT),
                     ) : (;)
                 )...,
             ) : (;)

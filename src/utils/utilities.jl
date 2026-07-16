@@ -364,6 +364,33 @@ function resolvability_filter_scale(space::Spaces.AbstractSpace)
 end
 
 """
+    scotti_filter_scale(Δx_h, Δz)
+
+Scotti-Meneveau-Lilly effective filter scale [m] of an anisotropic grid with
+horizontal spacing `Δx_h` in both horizontal directions and vertical spacing
+`Δz`,
+
+    Δ_eff = (Δx_h² Δz)^{1/3} · cosh√[(4/27)(ln²a₁ − ln a₁ ln a₂ + ln²a₂)],
+
+where `a₁ ≤ a₂` are the two non-largest of the three grid scales normalized by
+the largest. The geometric mean `(Δx_h² Δz)^{1/3}` is corrected by a factor
+`≥ 1` that grows with grid anisotropy. Reduces to `Δx_h` on an isotropic grid.
+Reference: Scotti, Meneveau & Lilly (1993),
+[Generalized Smagorinsky model for anisotropic grids](https://doi.org/10.1063/1.858537).
+"""
+function scotti_filter_scale(Δx_h, Δz)
+    FT = typeof(Δz)
+    Δ_max = max(Δx_h, Δz)
+    a1 = min(Δx_h, Δz) / Δ_max
+    a2 = Δx_h / Δ_max
+    ln_a1 = log(a1)
+    ln_a2 = log(a2)
+    correction =
+        cosh(sqrt(FT(4) / FT(27) * (ln_a1^2 - ln_a1 * ln_a2 + ln_a2^2)))
+    return cbrt(Δx_h * Δx_h * Δz) * correction
+end
+
+"""
     g³³(gⁱʲ)
 
 Extracts the `g³³` sub-tensor from the `gⁱʲ` tensor.
