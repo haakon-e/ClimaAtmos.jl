@@ -202,7 +202,8 @@ function precomputed_quantities(Y, atmos)
                 # node spacing; written by `set_horizontal_diffusivities!`.
                 (
                     atmos.edmfx_model.sgs_diffusive_flux_horizontal isa
-                    Val{true} ?
+                    Val{true} ||
+                    atmos.edmfx_model.horizontal_diffusion isa Val{true} ?
                     (;
                         ᶜK_u_h = similar(Y.c, FT),
                         ᶜK_h_h = similar(Y.c, FT),
@@ -733,8 +734,10 @@ NVTX.@annotate function set_explicit_precomputed_quantities!(Y, p, t)
     # from the covariance/cloud-fraction update above.
     set_face_diffusivities!(Y, p)
 
-    if turbconv_model isa AbstractEDMF &&
-       p.atmos.edmfx_model.sgs_diffusive_flux_horizontal isa Val{true}
+    if turbconv_model isa AbstractEDMF && (
+        p.atmos.edmfx_model.sgs_diffusive_flux_horizontal isa Val{true} ||
+        p.atmos.edmfx_model.horizontal_diffusion isa Val{true}
+    )
         set_horizontal_diffusivities!(Y, p)
     end
 
