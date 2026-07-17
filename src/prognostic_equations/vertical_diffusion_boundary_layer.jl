@@ -110,7 +110,7 @@ function vertical_diffusion_boundary_layer_tendency!(
     # capping inversion), where arithmetic averaging would assign ≈ K/2.
     ϵK = eps(FT)
     if !disable_momentum_vertical_diffusion(p.atmos.vertical_diffusion)
-        ᶠstrain_rate = compute_strain_rate_face_vertical(ᶜu)
+        ᶠstrain_rate = ᶠcompute_strain_rate_face_vertical(ᶜu)
         @. Yₜ.c.uₕ -= C12(
             ᶜdivᵥ(-2 * ᶠinterp(Y.c.ρ) / ᶠinterp(1 / max(ᶜK_h, ϵK)) * ᶠstrain_rate) / Y.c.ρ,
         ) # assumes ᶜK_u = ᶜK_h
