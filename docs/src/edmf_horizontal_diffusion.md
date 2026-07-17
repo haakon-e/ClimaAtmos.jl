@@ -33,7 +33,7 @@ The grid-mean tendencies from `edmfx_sgs_horizontal_diffusive_flux` are, on cell
 \partial_t (\rho \chi) \mathrel{+}= \nabla_h \cdot (\rho \, \alpha_\chi \, K_h \, \nabla_h \chi),
 ```
 
-where ``\nabla_h`` and ``\nabla_h\cdot`` are the horizontal gradient and weak divergence, ``s_\text{d}`` is the dry static energy, ``h_\mu`` and ``q_\mu`` are the specific enthalpy and specific humidity of the water species ``\mu \in \{\text{vap}, \text{liq}, \text{ice}\}``, and ``\Phi`` is the geopotential. The total enthalpy uses the dry-static-energy + water-enthalpy decomposition of the vertical flux, which avoids the spurious enthalpy flux that diffusing ``h_\text{tot}`` directly would carry with the dry-air mass. The four constituents (dry static energy, vapor, liquid, ice) are assembled in separate broadcasts; a regression test asserts that the ``\rho e_\text{tot}`` tendency equals their sum.
+where ``\nabla_h`` and ``\nabla_h\cdot`` are the horizontal gradient and weak divergence, ``s_\text{d}`` is the dry static energy, ``h_\mu`` and ``q_\mu`` are the specific enthalpy and specific humidity of the water species ``\mu \in \{\text{vap}, \text{liq}, \text{ice}\}``, and ``\Phi`` is the geopotential. The total enthalpy uses the dry-static-energy + water-enthalpy decomposition of the vertical flux, which avoids the spurious enthalpy flux that diffusing ``h_\text{tot}`` directly would carry with the dry-air mass. The gradient is materialized by `ᶜtotal_enthalpy_gradientₕ!` before the weak divergence is applied; a regression test asserts that the ``\rho e_\text{tot}`` tendency equals the sum of the four constituent fluxes (dry static energy, vapor, liquid, ice).
 
 The tracer ``\chi`` ranges over the grid-mean SGS tracers — microphysics species (cloud, precipitation, and, for two-moment schemes, number concentrations) and any passive tracers. Sedimenting microphysics species carry the tracer diffusion factor ``\alpha_\chi = \alpha`` (`α_vert_diff_tracer`); all other tracers use the unscaled ``K_h`` (``\alpha_\chi = 1``), matching the vertical flux. The total-specific-humidity flux additionally enters the moist-air-mass tendency,
 
@@ -63,13 +63,13 @@ evaluated on cell centers for the horizontal wind and on cell faces for the vert
 
 ## Updraft horizontal diffusion
 
-The option `edmfx_horizontal_diffusion` switches on horizontal diffusion of the prognostic updraft variables, mirroring the vertical updraft diffusion of `edmfx_vertical_diffusion` with the horizontal mixing length. For each updraft ``j``,
+The option `edmfx_horizontal_diffusion` switches on horizontal diffusion of the prognostic updraft variables, mirroring the uniform vertical treatment of `edmfx_vertical_diffusion`: the grid-mean specific tendency is applied to each subdomain scalar, so every subdomain feels the same horizontal diffusion as the grid box. For each updraft ``j``,
 
 ```math
-\partial_t \chi^j \mathrel{+}= \frac{1}{\rho^j} \nabla_h \cdot (\rho^j \, \alpha_\chi \, K_h \, \nabla_h \chi^j),
+\partial_t \chi^j \mathrel{+}= \frac{1}{\rho} \nabla_h \cdot (\rho \, \alpha_\chi \, K_h \, \nabla_h \chi),
 ```
 
-for the moist static energy, the total specific humidity, and the updraft SGS tracers (with ``\alpha_\chi = \alpha`` for sedimenting species and ``1`` otherwise). The updraft dry-air mass is unchanged by the water flux, so the area-weighted density ``\rho a^j`` receives the counterpart tendency ``\rho a^j / (1 - q_\text{tot}^j)`` times the ``q_\text{tot}^j`` tendency, mirroring the hyperdiffusion treatment.
+for the moist static energy (from the grid-mean total-enthalpy tendency), the total specific humidity, and the SGS tracers (with ``\alpha_\chi = \alpha`` for sedimenting species and ``1`` otherwise, matching the grid-mean fluxes). The updraft dry-air mass is unchanged by the water flux, so the area-weighted density ``\rho a^j`` receives the counterpart tendency ``\rho a^j / (1 - q_\text{tot}^j)`` times the ``q_\text{tot}^j`` tendency, mirroring the grid-mean moist-air mass correction.
 
 ## Mixing length
 

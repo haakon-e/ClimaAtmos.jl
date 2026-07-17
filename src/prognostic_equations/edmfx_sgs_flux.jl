@@ -413,10 +413,11 @@ end
 """
     edmfx_sgs_horizontal_diffusive_flux_tendency!(Yₜ, Y, p, t, turbconv_model)
 
-Apply the grid-mean tendency from the horizontal component of the EDMFX
-environment SGS diffusive flux, using the TKE-based eddy diffusivity with the
-mixing length limited by the horizontal node spacing rather than the vertical
-cell thickness.
+Apply the tendency from the horizontal component of the EDMFX environment SGS
+diffusive flux, using the TKE-based eddy diffusivity with the mixing length
+limited by the horizontal node spacing rather than the vertical cell thickness.
+With prognostic updrafts and `edmfx_model.horizontal_diffusion` enabled, the
+grid-mean specific tendencies are also applied to the subdomain scalars.
 
 Always explicit; applied in the explicit remainder, independently of `diff_mode`.
 """
@@ -434,31 +435,40 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
     ᶜρ = Y.c.ρ
     ᶜtke = @. lazy(specific(Y.c.ρtke, ᶜρ))
 
+    n = n_mass_flux_subdomains(turbconv_model)
+    # The SGS-updraft branches below apply the same specific tendency the grid
+    # mean receives to each subdomain scalar (uniform horizontal diffusion
+    # across the grid box), mirroring the vertical treatment in
+    # `edmfx_sgs_diffusive_flux_tendency!`. Gated on
+    # `edmfx_model.horizontal_diffusion`.
+    apply_sgs_updraft =
+        turbconv_model isa PrognosticEDMFX &&
+        p.atmos.edmfx_model.horizontal_diffusion isa Val{true}
+
     # Total enthalpy, using the dry-static-energy + water-enthalpy
     # decomposition; see the matching vertical term in
-    # `edmfx_sgs_diffusive_flux_tendency!`. The four constituent fluxes are
-    # applied in separate broadcasts: fusing the four spectral gradients into
-    # one kernel exceeds the CUDA kernel-parameter limits on topography-warped
-    # deep-atmosphere spaces.
+    # `edmfx_sgs_diffusive_flux_tendency!`.
     thermo_params = CAP.thermodynamics_params(params)
     (; ᶜΦ) = p.core
     (; ᶜT, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice) = p.precomputed
     ᶜq_vap = @. lazy(TD.vapor_specific_humidity(ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice))
-    @. Yₜ.c.ρe_tot += wdivₕ(
-        ᶜρ * ᶜK_h_h * gradₕ(TD.dry_static_energy(thermo_params, ᶜT, ᶜΦ)),
+    ᶜ∇h_tot = ᶜtotal_enthalpy_gradientₕ!(
+        p.scratch.ᶜtemp_C12,
+        thermo_params,
+        ᶜT,
+        ᶜΦ,
+        ᶜq_vap,
+        ᶜq_liq,
+        ᶜq_ice,
     )
-    @. Yₜ.c.ρe_tot += wdivₕ(
-        ᶜρ * ᶜK_h_h * (TD.enthalpy_vapor(thermo_params, ᶜT) + ᶜΦ) *
-        gradₕ(ᶜq_vap),
-    )
-    @. Yₜ.c.ρe_tot += wdivₕ(
-        ᶜρ * ᶜK_h_h * (TD.enthalpy_liquid(thermo_params, ᶜT) + ᶜΦ) *
-        gradₕ(ᶜq_liq),
-    )
-    @. Yₜ.c.ρe_tot += wdivₕ(
-        ᶜρ * ᶜK_h_h * (TD.enthalpy_ice(thermo_params, ᶜT) + ᶜΦ) *
-        gradₕ(ᶜq_ice),
-    )
+    ᶜρe_totₜ_diffusion = p.scratch.ᶜtemp_scalar_2
+    @. ᶜρe_totₜ_diffusion = wdivₕ(ᶜρ * ᶜK_h_h * ᶜ∇h_tot)
+    @. Yₜ.c.ρe_tot += ᶜρe_totₜ_diffusion
+    if apply_sgs_updraft
+        for j in 1:n
+            @. Yₜ.c.sgsʲs.:($$j).mse += ᶜρe_totₜ_diffusion / ᶜρ
+        end
+    end
 
     # Total specific humidity, and its effect on the moist air mass
     if !(p.atmos.microphysics_model isa DryModel)
@@ -467,6 +477,17 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
         @. ᶜρχₜ_diffusion = wdivₕ(ᶜρ * ᶜK_h_h * gradₕ(ᶜq_tot))
         @. Yₜ.c.ρq_tot += ᶜρχₜ_diffusion
         @. Yₜ.c.ρ += ᶜρχₜ_diffusion
+        if apply_sgs_updraft
+            # Same specific q_tot tendency as the grid mean, with a ρa
+            # dry-mass correction mirroring the grid-mean ρ correction above.
+            for j in 1:n
+                @. Yₜ.c.sgsʲs.:($$j).q_tot += ᶜρχₜ_diffusion / ᶜρ
+                @. Yₜ.c.sgsʲs.:($$j).ρa +=
+                    Y.c.sgsʲs.:($$j).ρa /
+                    (1 - Y.c.sgsʲs.:($$j).q_tot) *
+                    ᶜρχₜ_diffusion / ᶜρ
+            end
+        end
     end
 
     # Grid-mean tracers: sedimenting microphysics species are diffused with
@@ -480,7 +501,19 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
             ρχ_name in gs_sedimenting_tracer_candidates ? α_diff_tracer :
             one(α_diff_tracer)
         ᶜχ = @. lazy(specific(ᶜρχ, ᶜρ))
-        @. ᶜρχₜ += wdivₕ(ᶜρ * ᶜK_h_h * α * gradₕ(ᶜχ))
+        ᶜρχₜ_diffusion = p.scratch.ᶜtemp_scalar_3
+        @. ᶜρχₜ_diffusion = wdivₕ(ᶜρ * ᶜK_h_h * α * gradₕ(ᶜχ))
+        @. ᶜρχₜ += ᶜρχₜ_diffusion
+        # Same specific tendency applied to the matching subdomain field.
+        if apply_sgs_updraft
+            χ_name = specific_tracer_name(ρχ_name)
+            for j in 1:n
+                if MatrixFields.has_field(Y.c.sgsʲs.:($j), χ_name)
+                    ᶜχⱼₜ = MatrixFields.get_field(Yₜ.c.sgsʲs.:($j), χ_name)
+                    @. ᶜχⱼₜ += ᶜρχₜ_diffusion / ᶜρ
+                end
+            end
+        end
     end
 
     (; ᶜu, ᶠu) = p.precomputed

@@ -253,18 +253,26 @@ end
         maximum(abs, parent(Yₜ.c.sgsʲs.:(1).q_tot)),
         maximum(abs, parent(Yₜ.c.sgsʲs.:(1).ρa)),
     )
+
+    # The updraft scalars receive the grid-mean specific tendencies, so
+    # updraft-internal variation alone produces no updraft tendency.
+    ᶜx = Fields.coordinate_field(Y.c).x
+    @. Y.c.sgsʲs.:(1).q_tot *= 1 + FT(0.1) * sin(FT(2π) * ᶜx / FT(6400))
     Yₜ = similar(Y)
     Yₜ .= zero(eltype(Yₜ))
-    CA.edmfx_horizontal_diffusion_tendency!(Yₜ, Y, p, t, p.atmos.turbconv_model)
+    CA.edmfx_sgs_horizontal_diffusive_flux_tendency!(
+        Yₜ, Y, p, t, p.atmos.turbconv_model,
+    )
     uniform_mse, uniform_q_tot, uniform_ρa = up_row_max(Yₜ)
 
-    ᶜx = Fields.coordinate_field(Y.c).x
-    ᶜpert = @. 1 + FT(0.1) * sin(FT(2π) * ᶜx / FT(6400))
-    @. Y.c.sgsʲs.:(1).q_tot *= ᶜpert
-    @. Y.c.sgsʲs.:(1).mse *= 1 + FT(1e-3) * sin(FT(2π) * ᶜx / FT(6400))
-
+    # Horizontal variation in the grid-mean state drives the updraft
+    # tendencies.
+    @. p.precomputed.ᶜT += FT(2) * sin(FT(2π) * ᶜx / FT(6400))
+    @. Y.c.ρq_tot *= 1 + FT(1e-3) * sin(FT(2π) * ᶜx / FT(6400) + FT(0.5))
     Yₜ .= zero(eltype(Yₜ))
-    CA.edmfx_horizontal_diffusion_tendency!(Yₜ, Y, p, t, p.atmos.turbconv_model)
+    CA.edmfx_sgs_horizontal_diffusive_flux_tendency!(
+        Yₜ, Y, p, t, p.atmos.turbconv_model,
+    )
     perturbed_mse, perturbed_q_tot, perturbed_ρa = up_row_max(Yₜ)
     @test perturbed_mse > 0
     @test perturbed_q_tot > 0
@@ -273,12 +281,20 @@ end
     @test uniform_q_tot <= FT(1e-10) * perturbed_q_tot
     @test uniform_ρa <= FT(1e-10) * perturbed_ρa
 
-    # The ρa tendency is the q_tot tendency scaled by ρa / (1 - q_tot).
-    ᶜρa_expected = similar(Y.c.ρ)
-    @. ᶜρa_expected =
+    # The updraft tendencies are the grid-mean specific tendencies: in this
+    # isolated call, Yₜ.c.ρe_tot and Yₜ.c.ρq_tot hold exactly the grid-mean
+    # diffusion terms.
+    ᶜexpected = similar(Y.c.ρ)
+    @. ᶜexpected = Yₜ.c.ρe_tot / Y.c.ρ
+    @test parent(Yₜ.c.sgsʲs.:(1).mse) ≈ parent(ᶜexpected) rtol = FT(1e-12)
+    @. ᶜexpected = Yₜ.c.ρq_tot / Y.c.ρ
+    @test parent(Yₜ.c.sgsʲs.:(1).q_tot) ≈ parent(ᶜexpected) rtol = FT(1e-12)
+
+    # The ρa tendency is the q_tot tendency scaled by ρa / (1 - q_totʲ).
+    @. ᶜexpected =
         Y.c.sgsʲs.:(1).ρa / (1 - Y.c.sgsʲs.:(1).q_tot) *
         Yₜ.c.sgsʲs.:(1).q_tot
-    @test parent(Yₜ.c.sgsʲs.:(1).ρa) ≈ parent(ᶜρa_expected) rtol = FT(1e-12)
+    @test parent(Yₜ.c.sgsʲs.:(1).ρa) ≈ parent(ᶜexpected) rtol = FT(1e-12)
 end
 
 @testset "EDMFX horizontal diffusive flux vanishes on a column" begin
@@ -313,8 +329,6 @@ end
     @test maximum(abs, parent(Yₜ.c.uₕ)) == 0
     @test maximum(abs, parent(Yₜ.f.u₃)) == 0
 
-    Yₜ .= zero(eltype(Yₜ))
-    CA.edmfx_horizontal_diffusion_tendency!(Yₜ, Y, p, t, p.atmos.turbconv_model)
     @test maximum(abs, parent(Yₜ.c.sgsʲs.:(1).mse)) == 0
     @test maximum(abs, parent(Yₜ.c.sgsʲs.:(1).q_tot)) == 0
     @test maximum(abs, parent(Yₜ.c.sgsʲs.:(1).ρa)) == 0

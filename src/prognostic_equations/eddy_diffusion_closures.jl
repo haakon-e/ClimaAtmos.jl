@@ -909,6 +909,36 @@ Summands are combined in a fixed order: dry static energy, then vapor, liquid, i
 )
 
 """
+    ᶜtotal_enthalpy_gradientₕ!(ᶜ∇h, thermo_params, ᶜT, ᶜΦ, ᶜq_vap, ᶜq_liq, ᶜq_ice)
+
+Write the horizontal gradient of total enthalpy in dry-static-energy +
+water-enthalpy form, `∇ₕs_d + Σ_μ (h_μ + Φ) ∇ₕq_μ` for `μ ∈ {vap, liq, ice}`,
+into the center field `ᶜ∇h` and return it.
+
+Summands are combined in a fixed order: dry static energy, then vapor, liquid,
+ice. The gradient is accumulated in two broadcasts; a single broadcast holding
+all four spectral gradients exceeds the kernel parameter limits on
+topography-warped extruded spaces.
+"""
+function ᶜtotal_enthalpy_gradientₕ!(
+    ᶜ∇h,
+    thermo_params,
+    ᶜT,
+    ᶜΦ,
+    ᶜq_vap,
+    ᶜq_liq,
+    ᶜq_ice,
+)
+    @. ᶜ∇h =
+        gradₕ(TD.dry_static_energy(thermo_params, ᶜT, ᶜΦ)) +
+        (TD.enthalpy_vapor(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_vap)
+    @. ᶜ∇h +=
+        (TD.enthalpy_liquid(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_liq) +
+        (TD.enthalpy_ice(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_ice)
+    return ᶜ∇h
+end
+
+"""
     gradient_richardson_number(params, ᶜN²_eff, ᶜstrain_rate_norm)
 
 Calculates the gradient Richardson number (Ri).
