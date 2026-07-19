@@ -236,9 +236,11 @@ function edmfx_vertical_diffusion_tendency!(
     end
 end
 
-# Private helper: clips grid-mean condensate tracers to non-negative values
-# (and, for 2M, the warm-rain number concentrations ρn_lcl/ρn_rai) and rescales
-# the condensate sum so it cannot exceed the available total moisture.
+# Private helper: clips grid-mean condensate tracers, number concentrations, and
+# rime moments to non-negative values, then rescales the condensate mass so it
+# cannot exceed the available total moisture. For 2M+P3, the rime mass and rime
+# volume are sub-partitions of the ice mass and are rescaled with it, preserving
+# the rime mass fraction and rime density.
 function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     FT = eltype(p.params)
     ρq_cond = p.scratch.ᶜtemp_scalar
@@ -247,9 +249,23 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     @. Y.c.ρq_rai = max(FT(0), Y.c.ρq_rai)
     if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         @. Y.c.ρq_ice = max(FT(0), Y.c.ρq_ice)
-        # Floor the warm-rain number concentrations; ρn_ice is not floored; handled in the P3 scheme.
         @. Y.c.ρn_lcl = max(FT(0), Y.c.ρn_lcl)
         @. Y.c.ρn_rai = max(FT(0), Y.c.ρn_rai)
+        @. Y.c.ρn_ice = max(FT(0), Y.c.ρn_ice)
+        @. Y.c.ρq_rim = max(FT(0), Y.c.ρq_rim)
+        @. Y.c.ρb_rim = max(FT(0), Y.c.ρb_rim)
+        # Rime is a sub-partition of the ice: bound the rime mass by the ice
+        # mass, and zero both rime moments where there is no ice mass or number.
+        @. Y.c.ρq_rim = ifelse(
+            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
+            min(Y.c.ρq_rim, Y.c.ρq_ice),
+            FT(0),
+        )
+        @. Y.c.ρb_rim = ifelse(
+            (Y.c.ρq_ice > ϵ_numerics(FT)) & (Y.c.ρn_ice > ϵ_numerics(FT)),
+            Y.c.ρb_rim,
+            FT(0),
+        )
         @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_ice + Y.c.ρq_rai
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl = max(FT(0), Y.c.ρq_icl)
@@ -265,6 +281,8 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     @. Y.c.ρq_rai *= ratio
     if p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         @. Y.c.ρq_ice *= ratio
+        @. Y.c.ρq_rim *= ratio
+        @. Y.c.ρb_rim *= ratio
     else  # NonEquilibriumMicrophysics1M
         @. Y.c.ρq_icl *= ratio
         @. Y.c.ρq_sno *= ratio
