@@ -248,6 +248,18 @@ function nan_checking_callback(check_nan_every::Int)
     return ()
 end
 
+function physical_state_monitoring_callback(check_every::Int; halt = false)
+    if check_every > 0
+        return (
+            call_every_n_steps(
+                (integrator) -> check_physical_state(integrator; halt),
+                check_every,
+            ),
+        )
+    end
+    return ()
+end
+
 function graceful_exit_callback(output_dir)
     return (
         call_every_n_steps(
@@ -538,6 +550,12 @@ function common_callbacks(
 
     # NaN checking
     callbacks = (callbacks..., nan_checking_callback(check_nan_every)...)
+
+    # Physical-state monitoring: alert on unphysical states (total water out of
+    # range, condensate exceeding total water) before they turn the diagnostics
+    # non-finite. Shares the NaN-check cadence; warns and continues.
+    callbacks =
+        (callbacks..., physical_state_monitoring_callback(check_nan_every)...)
 
     # Graceful exit
     callbacks = (callbacks..., graceful_exit_callback(output_dir)...)

@@ -339,6 +339,91 @@ function reset_graceful_exit(output_dir)
     open(io -> print(io, 0), file, "w")
 end
 
+"""
+    condensate_and_total_water(Y, microphysics_model)
+
+Specific condensate and total-water center fields for the physical-state monitor,
+matching the tracer set of the microphysics model. Returns `(q_cond, q_tot)`.
+"""
+function condensate_and_total_water(Y, microphysics_model)
+    ᶜρ = Y.c.ρ
+    q_tot = @. lazy(specific(Y.c.ρq_tot, ᶜρ))
+    if microphysics_model isa NonEquilibriumMicrophysics2M
+        q_cond = @. lazy(
+            specific(Y.c.ρq_lcl, ᶜρ) + specific(Y.c.ρq_ice, ᶜρ) + specific(Y.c.ρq_rai, ᶜρ),
+        )
+    elseif microphysics_model isa NonEquilibriumMicrophysics1M
+        q_cond = @. lazy(
+            specific(Y.c.ρq_lcl, ᶜρ) + specific(Y.c.ρq_icl, ᶜρ) +
+            specific(Y.c.ρq_rai, ᶜρ) + specific(Y.c.ρq_sno, ᶜρ),
+        )
+    else
+        q_cond = @. lazy(zero(ᶜρ))
+    end
+    return q_cond, q_tot
+end
+
+"""
+    check_physical_state(integrator; halt = false)
+
+Alert on states that have left the physical set before they turn the diagnostics
+non-finite: total water outside `[−q_tot_floor, q_tot_ceiling]` or condensate
+exceeding total water (negative vapor). Detection is a domain reduction (safe on
+GPU); only a triggered check copies fields to the host to localize and report the
+worst cell. Warns and continues by default (letting the run proceed into a
+diagnosable non-finite state); with `halt = true`, stops the simulation at the
+first violation. `q_tot > 1` or condensate `>` total water indicates an
+instability or a scheme defect, not a physical regime.
+"""
+function check_physical_state(integrator; halt = false)
+    Y = integrator.u
+    FT = eltype(Y)
+    q_tot_ceiling = FT(1)
+    q_tot_floor = FT(1e-6)
+    vapor_tol = FT(1e-6)
+    microphysics_model = integrator.p.atmos.microphysics_model
+    q_cond_lazy, q_tot_lazy = condensate_and_total_water(Y, microphysics_model)
+    q_cond = Base.materialize(q_cond_lazy)
+    q_tot = Base.materialize(q_tot_lazy)
+    deficit = @. q_cond - q_tot  # > 0 ⇒ negative vapor
+    q_tot_max = maximum(q_tot)
+    q_tot_min = minimum(q_tot)
+    vapor_deficit = maximum(deficit)
+    violated =
+        (q_tot_max > q_tot_ceiling) |
+        (q_tot_min < -q_tot_floor) |
+        (vapor_deficit > vapor_tol)
+    violated || return nothing
+
+    msg = try
+        io = IOBuffer()
+        println(
+            io,
+            "Unphysical state at t=$(integrator.t) s: " *
+            "q_tot ∈ [$q_tot_min, $q_tot_max] (ceiling $q_tot_ceiling), " *
+            "max(condensate − q_tot) = $vapor_deficit (vapor deficit ⇒ negative vapor).",
+        )
+        qc_h = Array(parent(q_cond))
+        qt_h = Array(parent(q_tot))
+        idx = argmax(qc_h .- qt_h)
+        ci = Tuple(CartesianIndices(qc_h)[idx])
+        println(
+            io,
+            "  worst vapor-deficit cell CartesianIndex=$ci: " *
+            "condensate=$(qc_h[idx]), q_tot=$(qt_h[idx]).",
+        )
+        String(take!(io))
+    catch e
+        "Unphysical state detected (localization failed: $e)"
+    end
+    if halt
+        error(msg)
+    else
+        @warn msg
+    end
+    return nothing
+end
+
 function check_nans(integrator)
     Y = integrator.u
     any(x -> !isfinite(x), parent(Y)) || return nothing
