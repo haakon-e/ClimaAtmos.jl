@@ -532,12 +532,17 @@ These are not model-specific but are frequently needed across simulations.
   - `log_progress::Bool = true`: Emit periodic progress logging callback.
   - `check_nan_every::Int = 1024`: Step cadence for the NaN-detection callback.
     Set to `0` to disable.
+  - `monitor_physical_state_every::Int = 0`: Step cadence for the physical-state
+    monitor (unphysical total water / condensate). Off by default; enable when
+    reproducing failures or running experimental features. Each active check
+    reduces two derived fields and copies them to the host only on a violation.
   - `check_conservation::Bool = false`: Enable the conservation-check callback.
 """
 function common_callbacks(
     model, dt, output_dir, start_date, t_start, t_end, comms_ctx, checkpoint_frequency;
     log_progress::Bool = true,
     check_nan_every::Int = 1024,
+    monitor_physical_state_every::Int = 0,
     check_conservation::Bool = false,
     kwargs...,
 )
@@ -553,9 +558,11 @@ function common_callbacks(
 
     # Physical-state monitoring: alert on unphysical states (total water out of
     # range, condensate exceeding total water) before they turn the diagnostics
-    # non-finite. Shares the NaN-check cadence; warns and continues.
-    callbacks =
-        (callbacks..., physical_state_monitoring_callback(check_nan_every)...)
+    # non-finite. Off by default (opt-in via monitor_physical_state_every).
+    callbacks = (
+        callbacks...,
+        physical_state_monitoring_callback(monitor_physical_state_every)...,
+    )
 
     # Graceful exit
     callbacks = (callbacks..., graceful_exit_callback(output_dir)...)
