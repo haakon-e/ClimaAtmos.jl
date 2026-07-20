@@ -39,17 +39,13 @@ function set_covariance_cache_and_cloud_fraction!(Y, p)
 
     # Precompute gradients
     @. ᶜgradᵥ_q_tot = ᶜgradᵥ(ᶠinterp(ᶜq_tot_nonneg))
-    # Use a total water at least equal to the cloud condensate so the vapor specific
-    # humidity stays non-negative. A sub-domain cell with `q_liq + q_ice > q_tot` gives a
-    # negative moist gas constant, hence a negative air pressure and a DomainError in the
-    # `log` of the potential-temperature exponent.
     @. ᶜgradᵥ_θ_liq_ice = ᶜgradᵥ(
         ᶠinterp(
             TD.liquid_ice_pottemp(
                 thermo_params,
                 ᶜT,
                 Y.c.ρ,
-                max(ᶜq_tot_nonneg, ᶜq_liq + ᶜq_ice),
+                ᶜq_tot_nonneg,
                 ᶜq_liq,
                 ᶜq_ice,
             ),
