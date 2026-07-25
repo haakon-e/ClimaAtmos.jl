@@ -488,6 +488,7 @@ elsewhere, but doing it here ensures that it occurs whenever the precomputed
 quantities are updated.
 """
 NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
+    check_density_genesis!(Y, p, t, "implicit-entry")
     (; turbconv_model, microphysics_model) = p.atmos
     (; ᶜΦ) = p.core
     (; ᶜu, ᶠu³, ᶠu, ᶜK, ᶜT, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice, ᶜh_tot, ᶜp) =
@@ -623,6 +624,7 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
     # implicit_precomputed_quantities, so AD can write into them safely.
     if p.atmos.microphysics_tendency_timestepping == Implicit()
         update_implicit_microphysics_cache!(Y, p, microphysics_model, turbconv_model)
+        check_density_genesis!(Y, p, t, "after-implicit-microphysics-cache")
     end
 end
 
@@ -635,6 +637,7 @@ current state `Y`. This is only called before each evaluation of
 `implicit_tendency!` and `remaining_tendency!`.
 """
 NVTX.@annotate function set_explicit_precomputed_quantities!(Y, p, t)
+    check_density_genesis!(Y, p, t, "explicit-entry")
     (; turbconv_model) = p.atmos
 
     FT = eltype(p.params)
@@ -660,6 +663,7 @@ NVTX.@annotate function set_explicit_precomputed_quantities!(Y, p, t)
         p.atmos.microphysics_model,
         p.atmos.turbconv_model,
     )
+    check_density_genesis!(Y, p, t, "after-precipitation-velocities")
     # Compute microphysics sources from grid mean and sub-domains.
     # Always compute ᶜmp_tendency and ᶜS_ρq_tot here so both are fresh.
     # When microphysics is implicit, the implicit stage will additionally
@@ -671,6 +675,7 @@ NVTX.@annotate function set_explicit_precomputed_quantities!(Y, p, t)
         p.atmos.microphysics_model,
         p.atmos.turbconv_model,
     )
+    check_density_genesis!(Y, p, t, "after-microphysics-tendency-cache")
     # Compute surface precipitation fluxes (has to be after microphysics_sources_cache
     # because for the 0 moment microphysics it's an integral of the q_tot sink).
     set_precipitation_surface_fluxes!(Y, p, p.atmos.microphysics_model)

@@ -47,6 +47,9 @@ NVTX.@annotate function horizontal_dynamics_tendency!(Yₜ, Y, p, t)
         (; ᶜuʲs) = p.precomputed
     end
 
+    _dbg_term1 = similar(Yₜ.c.ρ)
+    @. _dbg_term1 = -1 * split_divₕ(Y.c.ρ * ᶜu, 1)
+    report_term_magnitude!(_dbg_term1, t, "term1-horizontal-advection"; localize_threshold = 0.1 * minimum(abs, Y.c.ρ))
     @. Yₜ.c.ρ -= split_divₕ(Y.c.ρ * ᶜu, 1)
     if p.atmos.turbconv_model isa PrognosticEDMFX
         for j in 1:n

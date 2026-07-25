@@ -424,6 +424,73 @@ function check_physical_state(integrator; halt = false)
     return nothing
 end
 
+"""
+    report_term_magnitude!(term_field, t, label::String; localize_threshold = nothing)
+
+Diagnostic-only, host-side reporting of one `Yₜ.c.ρ` contributor's magnitude:
+always prints the domain max of `abs(term_field)` (a single GPU->host
+reduction, cheap every call), tagged with `t` and `label` for offline
+comparison across terms/time. If `localize_threshold` is given and exceeded,
+additionally copies the field to host and reports the worst-cell
+CartesianIndex and value - only paid on the rare trigger, matching
+`check_physical_state`'s localization pattern.
+"""
+function report_term_magnitude!(term_field, t, label::String; localize_threshold = nothing)
+    m = maximum(abs, term_field)
+    println("TERM_MAGNITUDE t=", Float64(t), " label=\"", label, "\" max_abs=", Float64(m))
+    if !isnothing(localize_threshold) && m > localize_threshold
+        try
+            th = Array(parent(term_field))
+            idx = argmax(abs.(th))
+            ci = Tuple(CartesianIndices(th)[idx])
+            println(
+                "TERM_MAGNITUDE_LOCALIZE t=", Float64(t), " label=\"", label,
+                "\" worst CartesianIndex=", ci, " value=", th[idx],
+            )
+        catch e
+            println("TERM_MAGNITUDE_LOCALIZE t=", Float64(t), " label=\"", label, "\" localization failed: ", e)
+        end
+    end
+    return nothing
+end
+
+"""
+    check_density_genesis!(Y, p, t, site::String; halt = true)
+
+Domain-reduction check for the FIRST non-positive `Y.c.ρ` cell, tagged with
+`site` (the call site's name, so repeated calls at different points in a
+timestep can be told apart). Intended to be called directly from
+`set_implicit_precomputed_quantities!`/`set_explicit_precomputed_quantities!`
+(not registered as a SciMLBase integrator callback), so it fires at every
+`EndOfStage` cache refresh, not only at full-step boundaries. `halt = true`
+(default) stops the simulation via `error` on the first violation, with the
+CartesianIndex of the offending cell and the local density value.
+"""
+function check_density_genesis!(Y, p, t, site::String; halt = true)
+    ρ_min = minimum(Y.c.ρ)
+    ρ_min > 0 && return nothing
+    msg = try
+        io = IOBuffer()
+        ρ_h = Array(parent(Y.c.ρ))
+        idx = argmin(ρ_h)
+        ci = Tuple(CartesianIndices(ρ_h)[idx])
+        println(
+            io,
+            "Non-positive density at t=$t s, site=\"$site\": " *
+            "ρ_min=$(ρ_h[idx]) at parent CartesianIndex=$ci (parent size=$(size(ρ_h))).",
+        )
+        String(take!(io))
+    catch e
+        "Non-positive density detected at site=\"$site\" (localization failed: $e)"
+    end
+    if halt
+        error(msg)
+    else
+        @warn msg
+    end
+    return nothing
+end
+
 function check_nans(integrator)
     Y = integrator.u
     any(x -> !isfinite(x), parent(Y)) || return nothing

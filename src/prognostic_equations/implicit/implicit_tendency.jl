@@ -124,6 +124,9 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     # boundaries, and the ρ row of the manual Jacobian is built from
     # ᶜadvdivᵥ_matrix(), so using ᶜadvdivᵥ here keeps the residual, the
     # boundary conditions, and the Jacobian consistent.
+    _dbg_term2 = similar(Yₜ.c.ρ)
+    @. _dbg_term2 = -1 * ᶜadvdivᵥ(ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠu³)
+    report_term_magnitude!(_dbg_term2, t, "term2-vertical-advection"; localize_threshold = 0.1 * minimum(abs, Y.c.ρ))
     @. Yₜ.c.ρ -= ᶜadvdivᵥ(ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠu³)
 
     # Full vertical advection (central + upwind correction) of active tracers

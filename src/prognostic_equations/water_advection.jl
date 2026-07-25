@@ -36,13 +36,14 @@ Modifies:
 """
 function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
 
-    (; params) = p
+    (; params, dt) = p
     (; ᶜΦ) = p.core
     (; ᶜu, ᶜT) = p.precomputed
     thp = CAP.thermodynamics_params(params)
 
     ᶜJ = Fields.local_geometry_field(Y.c).J
     ᶠJ = Fields.local_geometry_field(Y.f).J
+    ᶜdz_dbg = Fields.Δz_field(axes(Y.c))
 
     microphysics_tracers = (
         (@name(ρq_lcl), @name(ᶜwₗ)),
@@ -73,6 +74,16 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
                     Geometry.WVector(-(ᶜw)) * ᶜq,
                 ),
             )
+        let dbg_label = "term3-sedimentation-" * string(w_name)
+            report_term_magnitude!(vtt, t, dbg_label; localize_threshold = 0.1 * minimum(abs, Y.c.ρ))
+            dbg_courant = @. lazy(abs(ᶜw) * dt / ᶜdz_dbg)
+            dbg_courant_max = maximum(Base.materialize(dbg_courant))
+            dbg_w_max = maximum(abs, ᶜw)
+            println(
+                "TERM3_VELOCITY_COURANT t=", Float64(t), " label=\"", dbg_label,
+                "\" w_max=", Float64(dbg_w_max), " courant_max=", Float64(dbg_courant_max),
+            )
+        end
         @. Yₜ.c.ρ += vtt
         @. Yₜ.c.ρq_tot += vtt
 
