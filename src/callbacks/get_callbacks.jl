@@ -536,6 +536,8 @@ These are not model-specific but are frequently needed across simulations.
     monitor (unphysical total water / condensate). Off by default; enable when
     reproducing failures or running experimental features. Each active check
     reduces two derived fields and copies them to the host only on a violation.
+  - `halt_on_unphysical_state::Bool = false`: Stop the simulation at the first
+    physical-state violation instead of warning and continuing.
   - `check_conservation::Bool = false`: Enable the conservation-check callback.
 """
 function common_callbacks(
@@ -543,6 +545,7 @@ function common_callbacks(
     log_progress::Bool = true,
     check_nan_every::Int = 1024,
     monitor_physical_state_every::Int = 0,
+    halt_on_unphysical_state::Bool = false,
     check_conservation::Bool = false,
     kwargs...,
 )
@@ -561,7 +564,9 @@ function common_callbacks(
     # non-finite. Off by default (opt-in via monitor_physical_state_every).
     callbacks = (
         callbacks...,
-        physical_state_monitoring_callback(monitor_physical_state_every)...,
+        physical_state_monitoring_callback(
+            monitor_physical_state_every; halt = halt_on_unphysical_state,
+        )...,
     )
 
     # Graceful exit

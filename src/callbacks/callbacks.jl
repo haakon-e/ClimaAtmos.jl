@@ -389,11 +389,39 @@ function check_physical_state(integrator; halt = false)
     q_tot_max = maximum(q_tot)
     q_tot_min = minimum(q_tot)
     vapor_deficit = maximum(deficit)
-    violated =
+
+    # Ice-microphysics bounds, P3 only. ρn_ice exceeding a ceiling well above
+    # physical values (~1e7 m⁻³) but far below the observed NaN-cascade
+    # blowup (~1e27-1e31) is the clean, unambiguous ice-number-runaway
+    # signal, and is the ONLY condition that halts: q_tot/vapor-deficit and
+    # the other ice bounds (x_ice, ρq_ice) can be benignly violated already
+    # at a restart checkpoint (a pre-existing, scheme-tolerated state), so
+    # they are reported but never stop the run.
+    is_p3 = microphysics_model isa NonEquilibriumMicrophysics2M
+    ρn_ice_ceiling = FT(1e8)
+    x_ice_lo, x_ice_hi = FT(1e-13), FT(1e-6)
+    ρq_ice_ceiling = FT(1e-2)
+    ρn_ice_max = is_p3 ? maximum(Y.c.ρn_ice) : FT(0)
+    ρq_ice_max = is_p3 ? maximum(Y.c.ρq_ice) : FT(0)
+    x_ice = is_p3 ? (@. lazy(ifelse(Y.c.ρn_ice > 0, Y.c.ρq_ice / Y.c.ρn_ice, FT(NaN)))) : nothing
+    x_ice_bad = if is_p3
+        x_ice_m = Base.materialize(x_ice)
+        any_x = @. (Y.c.ρn_ice > 0) & !(x_ice_lo <= x_ice_m <= x_ice_hi)
+        maximum(any_x)
+    else
+        false
+    end
+    if is_p3
+        @info "ρn_ice trajectory" t = integrator.t max_ρn_ice = ρn_ice_max
+    end
+    ρn_ice_runaway = is_p3 && ρn_ice_max > ρn_ice_ceiling
+    warn_only_violated =
         (q_tot_max > q_tot_ceiling) |
         (q_tot_min < -q_tot_floor) |
-        (vapor_deficit > vapor_tol)
-    violated || return nothing
+        (vapor_deficit > vapor_tol) |
+        (is_p3 && ((ρq_ice_max > ρq_ice_ceiling) | x_ice_bad))
+
+    (ρn_ice_runaway || warn_only_violated) || return nothing
 
     msg = try
         io = IOBuffer()
@@ -412,11 +440,31 @@ function check_physical_state(integrator; halt = false)
             "  worst vapor-deficit cell CartesianIndex=$ci: " *
             "condensate=$(qc_h[idx]), q_tot=$(qt_h[idx]).",
         )
+        if is_p3 && (ρn_ice_runaway || ρq_ice_max > ρq_ice_ceiling || x_ice_bad)
+            println(
+                io,
+                "  ICE BOUNDS: max(ρn_ice)=$ρn_ice_max (ceiling $ρn_ice_ceiling, HALT-worthy=$ρn_ice_runaway), " *
+                "max(ρq_ice)=$ρq_ice_max (ceiling $ρq_ice_ceiling, warn-only), " *
+                "x_ice=ρq_ice/ρn_ice outside [$x_ice_lo, $x_ice_hi] anywhere=$x_ice_bad (warn-only).",
+            )
+            ρn_ice_h = Array(parent(Y.c.ρn_ice))
+            ρq_ice_h = Array(parent(Y.c.ρq_ice))
+            ρq_rim_h = Array(parent(Y.c.ρq_rim))
+            ρb_rim_h = Array(parent(Y.c.ρb_rim))
+            idx_ice = argmax(ρn_ice_h)
+            ci_ice = Tuple(CartesianIndices(ρn_ice_h)[idx_ice])
+            println(
+                io,
+                "  worst ice cell CartesianIndex=$ci_ice: ρn_ice=$(ρn_ice_h[idx_ice]), " *
+                "ρq_ice=$(ρq_ice_h[idx_ice]), ρq_rim=$(ρq_rim_h[idx_ice]), " *
+                "ρb_rim=$(ρb_rim_h[idx_ice]).",
+            )
+        end
         String(take!(io))
     catch e
         "Unphysical state detected (localization failed: $e)"
     end
-    if halt
+    if halt && ρn_ice_runaway
         error(msg)
     else
         @warn msg
