@@ -340,6 +340,30 @@ function reset_graceful_exit(output_dir)
 end
 
 function check_nans(integrator)
-    any(isnan, parent(integrator.u)) && error("Found NaN")
-    return nothing
+    Y = integrator.u
+    any(x -> !isfinite(x), parent(Y)) || return nothing
+    msg = try
+        io = IOBuffer()
+        println(io, "Found non-finite value at t=$(integrator.t) s. Per-field scan:")
+        for space_name in propertynames(Y)
+            blk = getproperty(Y, space_name)
+            for var_name in propertynames(blk)
+                fld = getproperty(blk, var_name)
+                phost = Array(parent(fld))
+                n_bad = count(x -> !isfinite(x), phost)
+                n_bad == 0 && continue
+                idx = findfirst(x -> !isfinite(x), phost)
+                ci = Tuple(CartesianIndices(phost)[idx])
+                println(
+                    io,
+                    "  Y.$space_name.$var_name: $n_bad non-finite; " *
+                    "first parent CartesianIndex=$ci; parent size=$(size(phost))",
+                )
+            end
+        end
+        String(take!(io))
+    catch e
+        "Found NaN (per-field localization failed: $e)"
+    end
+    error(msg)
 end

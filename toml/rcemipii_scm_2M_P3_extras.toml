@@ -1,0 +1,14 @@
+# Parameters required by ClimaAtmos but absent from the ClimaParams default set
+# pinned in the run environment (ClimaParams v1.1.0). Supplied here so parameter
+# construction succeeds. Values match the standard ClimaAtmos configs (e.g.
+# toml/prognostic_edmfx_1M.toml). `EDMF_max_surface_area` is unused without an EDMF
+# turbulence-convection model; `alpha_rayleigh_tracer` maps to the Rayleigh
+# tracer damping coefficient.
+
+[EDMF_max_surface_area]
+value = 0.1
+type = "float"
+
+[alpha_rayleigh_tracer]
+value = 0.001
+type = "float"
