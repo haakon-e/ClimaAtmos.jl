@@ -62,6 +62,47 @@ NVTX.@annotate function kinetic_energy_gradient_tendency!(Yₜ, Y, p, t)
 end
 
 """
+    rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
+
+Compute the rotational (vorticity and Coriolis) momentum-flux contributions to the
+grid-mean momentum tendencies.
+
+The rotational subset of the grid-mean momentum advection, re-evaluated inside the
+acoustic sub-cycle. It is the energy-conserving partner of the kinetic-energy
+gradient in `kinetic_energy_gradient_tendency!` and is sub-cycled together with it,
+so the sub-step momentum advection stays energy-conserving. The `uₕ` term matches
+`horizontal_dynamics_tendency!` and the `u₃` term matches
+`explicit_vertical_advection_tendency!`.
+"""
+NVTX.@annotate function rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
+    (; ᶜf³, ᶠf¹²) = p.core
+    (; ᶜu, ᶠu³) = p.precomputed
+    ᶜJ = Fields.local_geometry_field(Y.c).J
+    point_type = eltype(Fields.coordinate_field(Y.c))
+    ᶜω³ = p.scratch.ᶜtemp_CT3
+    ᶠω¹² = p.scratch.ᶠtemp_CT12
+    if point_type <: Geometry.Abstract3DPoint
+        @. ᶜω³ = wcurlₕ(Y.c.uₕ)
+    else
+        @. ᶜω³ = zero(ᶜω³)
+    end
+    @. ᶠω¹² = ᶠcurlᵥ(Y.c.uₕ)
+    @. ᶠω¹² += CT12(wcurlₕ(Y.f.u₃))
+    if isnothing(ᶠf¹²)
+        @. Yₜ.c.uₕ -=
+            ᶜinterp(ᶠω¹² × (ᶠinterp(Y.c.ρ * ᶜJ) * ᶠu³)) / (Y.c.ρ * ᶜJ) +
+            (ᶜf³ + ᶜω³) × CT12(ᶜu)
+        @. Yₜ.f.u₃ -= ᶠω¹² × ᶠinterp(CT12(ᶜu))
+    else
+        @. Yₜ.c.uₕ -=
+            ᶜinterp((ᶠf¹² + ᶠω¹²) × (ᶠinterp(Y.c.ρ * ᶜJ) * ᶠu³)) / (Y.c.ρ * ᶜJ) +
+            (ᶜf³ + ᶜω³) × CT12(ᶜu)
+        @. Yₜ.f.u₃ -= (ᶠf¹² + ᶠω¹²) × ᶠinterp(CT12(ᶜu))
+    end
+    return nothing
+end
+
+"""
     grid_mean_acoustic_tendency!(Yₜ, Y, p, t)
 
 Compute the vertical grid-mean acoustic (sound-wave) and vertical-transport contributions to the grid-mean

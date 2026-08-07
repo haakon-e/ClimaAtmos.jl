@@ -90,6 +90,7 @@ function (f::AcousticSubstepTendency)(Yₜ, Yₜ_lim, Y, p, t)
     Yₜ_lim .= zero(eltype(Yₜ_lim))
     horizontal_acoustic_tendency!(Yₜ, Y, p, t)
     kinetic_energy_gradient_tendency!(Yₜ, Y, p, t)
+    rotational_momentum_flux_tendency!(Yₜ, Y, p, t)
     if f.vertical isa ExplicitVertical
         implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     end
@@ -242,6 +243,7 @@ function acoustic_slow_forcing!(G, G_lim, A_buf, f, u, p, t)
     A_buf .= zero(eltype(A_buf))
     horizontal_acoustic_tendency!(A_buf, u, p, t)
     kinetic_energy_gradient_tendency!(A_buf, u, p, t)
+    rotational_momentum_flux_tendency!(A_buf, u, p, t)
     G .-= A_buf
     return nothing
 end
