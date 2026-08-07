@@ -360,11 +360,19 @@ function CTS.init_cache(prob, alg::AcousticMultirate; dt, kwargs...)
     # is not supported. Under the implicit split the sub-cycle keeps a no-op
     # `initialize_imp!`: the restricted inner operator excludes the SGS block,
     # so the analytic SGS initialization pairs with the outer complement below.
+    # Under the implicit split the inner operator reads only the grid-mean
+    # acoustic base, so the per-sub-step cache refresh is restricted to
+    # `set_acoustic_precomputed_quantities!`; the EDMF and implicit-microphysics
+    # quantities are refreshed once per outer step by the full `cache!` (at the
+    # freeze and step end) and by the outer complement. Without the split the
+    # inner solves the full implicit tendency and needs the full cache.
+    inner_cache_imp! =
+        implicit_split ? set_acoustic_precomputed_quantities! : f.cache_imp!
     f_fast = CTS.ClimaODEFunction(;
         T_exp_T_lim! = fast!,
         T_imp! = inner_T_imp!,
         cache! = f.cache!,
-        cache_imp! = f.cache_imp!,
+        cache_imp! = inner_cache_imp!,
         lim! = f.lim!,
         dss! = f.dss!,
         constrain_state! = f.constrain_state!,

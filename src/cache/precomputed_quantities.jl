@@ -491,12 +491,14 @@ function eddy_diffusivity_coefficient(C_E, norm_v_a, z_a, p)
 end
 
 """
-    set_implicit_precomputed_quantities!(Y, p, t)
+    set_acoustic_precomputed_quantities!(Y, p, t)
 
-Updates the precomputed quantities that are handled implicitly based on the
-current state `Y`. This is called before each evaluation of either
-`implicit_tendency!` or `remaining_tendency!`, and it includes quantities used
-in both tedencies.
+Update the grid-mean precomputed quantities read by the horizontal and vertical
+acoustic tendencies: velocities (`ᶜu`, `ᶠu³`, `ᶠu`), kinetic energy (`ᶜK`), the
+thermodynamic state (`ᶜT`, `ᶜq_tot_nonneg`, `ᶜq_liq`, `ᶜq_ice`), total enthalpy
+(`ᶜh_tot`), and pressure (`ᶜp`). The acoustic sub-cycle of `AcousticMultirate`
+refreshes these each sub-step; `set_implicit_precomputed_quantities!` adds the
+EDMF and implicit-microphysics quantities read only by the non-acoustic terms.
 
 This function also applies a "filter" to `Y` in order to ensure that `ᶠu³` is 0
 at the surface (i.e., to enforce the impenetrable boundary condition). If the
@@ -505,7 +507,7 @@ at the surface. In the future, we will probably want to move this filtering
 elsewhere, but doing it here ensures that it occurs whenever the precomputed
 quantities are updated.
 """
-NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
+NVTX.@annotate function set_acoustic_precomputed_quantities!(Y, p, t)
     (; turbconv_model, microphysics_model) = p.atmos
     (; ᶜΦ) = p.core
     (; ᶜu, ᶠu³, ᶠu, ᶜK, ᶜT, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice, ᶜh_tot, ᶜp) =
@@ -623,6 +625,22 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
         ᶜq_liq,
         ᶜq_ice,
     )
+    return nothing
+end
+
+"""
+    set_implicit_precomputed_quantities!(Y, p, t)
+
+Update the implicit precomputed quantities: the grid-mean acoustic base
+(`set_acoustic_precomputed_quantities!`) followed by the EDMF and implicit-
+microphysics quantities read only by the non-acoustic implicit terms. The
+acoustic sub-cycle of `AcousticMultirate` refreshes only the base each sub-step;
+the EDMF and microphysics quantities are refreshed once per outer step.
+"""
+NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
+    (; turbconv_model, microphysics_model) = p.atmos
+    set_acoustic_precomputed_quantities!(Y, p, t)
+    ᶠuₕ³ = p.scratch.ᶠtemp_CT3
 
     if turbconv_model isa PrognosticEDMFX
         set_prognostic_edmf_precomputed_quantities_draft!(Y, p, ᶠuₕ³, t)
