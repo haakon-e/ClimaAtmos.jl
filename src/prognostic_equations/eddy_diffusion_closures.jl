@@ -309,7 +309,9 @@ function mixing_length_lopez_gomez_2020(
     ᶜstrain_rate_norm,
     ᶜPr,
     scale_blending_method,
-)
+    apply_stability_limit::Val{SL} = Val(true),
+    apply_wall_limit::Val{WC} = Val(true),
+) where {SL, WC}
 
     FT = eltype(ᶜz)
     eps_FT = eps(FT)
@@ -360,7 +362,9 @@ function mixing_length_lopez_gomez_2020(
     # where S² denotes the gradient involved in shear production and
     # N²/Pr_t denotes the gradient involved in buoyancy production.
     # The factor below corresponds to that production term normalised by l.
-    a_pd = c_m * (2 * ᶜstrain_rate_norm - ᶜN²_eff / ᶜPr) * sqrt_tke_pos
+    # Vertical buoyancy sink -N²/Pr_t; omitted when the stability limit is relaxed.
+    buoyancy_sink = SL ? ᶜN²_eff / ᶜPr : zero(ᶜN²_eff)
+    a_pd = c_m * (2 * ᶜstrain_rate_norm - buoyancy_sink) * sqrt_tke_pos
 
     # Dissipation is modelled as c_d · k^{3/2} / l.
     # For the quadratic expression below, c_neg ≡ c_d · k^{3/2}.
@@ -391,15 +395,19 @@ function mixing_length_lopez_gomez_2020(
     # Vector of *physical* scales (wall, TKE, stability)
     # These scales (l_W, l_TKE, l_N) are already ensured to be non-negative.
     # l_N is already limited by l_z. l_W and l_TKE are not necessarily.
-    l_physical_scales =
-        (tke_pos > eps_FT && a_pd <= 0) ? SA.SVector(l_W, l_N) : SA.SVector(l_W, l_TKE, l_N)
+    l_physical_scales = if SL
+        (tke_pos > eps_FT && a_pd <= 0) ? SA.SVector(l_W, l_N) :
+        SA.SVector(l_W, l_TKE, l_N)
+    else
+        SA.SVector(l_W, l_TKE)
+    end
 
     l_smin =
         blend_scales(scale_blending_method, l_physical_scales, turbconv_params)
 
     # 1. Limit the combined physical scale by the distance from the wall.
     #    This step mitigates excessive values of l_W or l_TKE.
-    l_limited_phys_wall = min(l_smin, l_z)
+    l_limited_phys_wall = WC ? min(l_smin, l_z) : l_smin
 
     # 2. Impose the grid-scale limit (TODO: replace by volumetric grid scale)
     l_grid = grid_scale   # TODO include constant rescaling factor
@@ -427,6 +435,8 @@ function ᶜmixing_length(
     Y, p, property::Val{P} = Val{:master}();
     grid_scale = Fields.Δz_field(axes(Y.c)),
     buoyancy_gradient = p.precomputed.ᶜlinear_buoygrad,
+    apply_stability_limit::Val = Val(true),
+    apply_wall_limit::Val = Val(true),
 ) where {P}
     (; params) = p
     (; ustar, obukhov_length) = p.precomputed.sfc_conditions
@@ -463,6 +473,8 @@ function ᶜmixing_length(
             ᶜstrain_rate_norm,
             ᶜprandtl_nvec,
             p.atmos.edmfx_model.scale_blending_method,
+            apply_stability_limit,
+            apply_wall_limit,
         ),
     )
     return @. lazy(get_mixing_length_field(ᶜmixing_length_tuple, property))
@@ -494,6 +506,8 @@ function ᶜeddy_diffusivities!(
     ᶜmixing_length_field,
     grid_scale = Fields.Δz_field(axes(Y.c)),
     buoyancy_gradient = p.precomputed.ᶜlinear_buoygrad,
+    apply_stability_limit::Val = Val(true),
+    apply_wall_limit::Val = Val(true),
     ᶜK_u_field = nothing,
     ᶜK_h_field = nothing,
 )
@@ -501,15 +515,20 @@ function ᶜeddy_diffusivities!(
     (; ᶜstrain_rate_norm) = p.precomputed
     turbconv_params = CAP.turbconv_params(params)
     ᶜtke = @. lazy(specific(Y.c.ρtke, Y.c.ρ))
-    ᶜmixing_length_field .= ᶜmixing_length(Y, p; grid_scale, buoyancy_gradient)
+    ᶜmixing_length_field .= ᶜmixing_length(
+        Y, p; grid_scale, buoyancy_gradient, apply_stability_limit, apply_wall_limit,
+    )
     ᶜK_u = if isnothing(ᶜK_u_field)
         @. lazy(eddy_viscosity(turbconv_params, ᶜtke, ᶜmixing_length_field))
     else
         @. ᶜK_u_field =
             eddy_viscosity(turbconv_params, ᶜtke, ᶜmixing_length_field)
     end
+    Pr_n = CAP.Prandtl_number_0(turbconv_params)
     ᶜprandtl_nvec =
-        @. lazy(turbulent_prandtl_number(params, buoyancy_gradient, ᶜstrain_rate_norm))
+        apply_stability_limit isa Val{true} ?
+        (@. lazy(turbulent_prandtl_number(params, buoyancy_gradient, ᶜstrain_rate_norm))) :
+        (@. lazy(Pr_n * one(buoyancy_gradient)))
     ᶜK_h = if isnothing(ᶜK_h_field)
         @. lazy(eddy_diffusivity(ᶜK_u, ᶜprandtl_nvec))
     else

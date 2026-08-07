@@ -864,6 +864,7 @@ function compute_lmixh(state, cache, _, ::Union{EDOnlyEDMFX, PrognosticEDMFX})
     return ᶜmixing_length(
         state, cache;
         grid_scale = Δx, buoyancy_gradient = cache.precomputed.ᶜlinear_buoygrad,
+        apply_stability_limit = Val(false), apply_wall_limit = Val(false),
     )
 end
 
@@ -884,17 +885,17 @@ compute_edth(_, _, _, turbconv_model) =
 
 function compute_edth(state, cache, _, ::Union{EDOnlyEDMFX, PrognosticEDMFX})
     turbconv_params = CAP.turbconv_params(cache.params)
-    (; ᶜlinear_buoygrad, ᶜstrain_rate_norm) = cache.precomputed
-    (; params) = cache
+    (; ᶜlinear_buoygrad) = cache.precomputed
 
     ᶜtke = @. lazy(specific(state.c.ρtke, state.c.ρ))
     Δx = Spaces.node_horizontal_length_scale(Spaces.horizontal_space(axes(state.c)))
     ᶜmixing_length_field = ᶜmixing_length(
         state, cache; grid_scale = Δx, buoyancy_gradient = ᶜlinear_buoygrad,
+        apply_stability_limit = Val(false), apply_wall_limit = Val(false),
     )
     ᶜK_u = @. lazy(eddy_viscosity(turbconv_params, ᶜtke, ᶜmixing_length_field))
-    ᶜprandtl_nvec =
-        @. lazy(turbulent_prandtl_number(params, ᶜlinear_buoygrad, ᶜstrain_rate_norm))
+    Pr_n = CAP.Prandtl_number_0(turbconv_params)
+    ᶜprandtl_nvec = @. lazy(Pr_n * one(ᶜlinear_buoygrad))
     return @. lazy(eddy_diffusivity(ᶜK_u, ᶜprandtl_nvec))
 end
 
@@ -920,6 +921,7 @@ function compute_evuh(state, cache, _, ::Union{EDOnlyEDMFX, PrognosticEDMFX})
     ᶜmixing_length_field = ᶜmixing_length(
         state, cache;
         grid_scale = Δx, buoyancy_gradient = cache.precomputed.ᶜlinear_buoygrad,
+        apply_stability_limit = Val(false), apply_wall_limit = Val(false),
     )
     return @. lazy(eddy_viscosity(turbconv_params, ᶜtke, ᶜmixing_length_field))
 end

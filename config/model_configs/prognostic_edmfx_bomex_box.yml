@@ -1,0 +1,34 @@
+# Prognostic EDMFX in a 3D box (Bomex), with the horizontal component of the
+# EDMFX SGS diffusive flux enabled. Smoke/stability test for the horizontal
+# diffusion on a 3D box; vertical diffusion is implicit, horizontal is explicit.
+initial_condition: "Bomex"
+turbconv: "prognostic_edmfx"
+config: "box"
+x_elem: 8
+x_max: 6400.0
+y_elem: 8
+y_max: 6400.0
+z_elem: 30
+z_max: 3000.0
+z_stretch: false
+implicit_diffusion: true
+approximate_linear_solve_iters: 2
+edmfx_entr_model: "Generalized"
+edmfx_detr_model: "Generalized"
+edmfx_sgs_mass_flux: true
+edmfx_sgs_diffusive_flux: true
+edmfx_sgs_horizontal_diffusive_flux: true
+edmfx_nh_pressure: true
+edmfx_vertical_diffusion: true
+edmfx_filter: true
+prognostic_tke: true
+microphysics_model: "0M"
+# Horizontal acoustic modes are explicit (vertical implicit), so the timestep is
+# limited by the horizontal acoustic CFL: node spacing ~267 m, c_sound ~340 m/s
+# ⇒ dt < ~0.8 s. (Larger dt requires the acoustic-substepping mode.)
+dt: "0.5secs"
+t_end: "30mins"
+dt_save_state_to_disk: "10mins"
+toml: [toml/prognostic_edmfx_bomex.toml]
+ode_algo: "ARS343"
+netcdf_interpolation_num_points: [16, 16, 30]

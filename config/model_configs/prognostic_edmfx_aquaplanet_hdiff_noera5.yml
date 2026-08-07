@@ -1,0 +1,29 @@
+# ERA5-free GPU-compile + stability smoke for the horizontal EDMFX SGS diffusive
+# flux. Based on prognostic_edmfx_aquaplanet.yml (DecayingProfile IC — analytic,
+# GPU-clean, no ERA5 artifact) with the horizontal diffusive flux enabled.
+z_max: 30000.0
+z_elem: 10
+dz_bottom: 500.0
+dt: 20secs
+initial_condition: "DecayingProfile"
+perturb_initstate: true
+surface_setup: DefaultMoninObukhov
+rad: clearsky
+turbconv: prognostic_edmfx
+prognostic_tke: true
+edmfx_entr_model: "Generalized"
+edmfx_detr_model: "Generalized"
+edmfx_nh_pressure: true
+edmfx_vertical_diffusion: true
+edmfx_filter: true
+edmfx_sgs_mass_flux: true
+edmfx_sgs_diffusive_flux: true
+edmfx_sgs_horizontal_diffusive_flux: true
+implicit_diffusion: true
+approximate_linear_solve_iters: 2
+microphysics_model: "0M"
+t_end: 10mins
+dt_save_state_to_disk: 600secs
+toml: [toml/prognostic_edmfx.toml]
+output_default_diagnostics: false
+ode_algo: "ARS222"

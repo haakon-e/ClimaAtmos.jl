@@ -361,6 +361,7 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
         Y, p;
         ᶜmixing_length_field = p.scratch.ᶜtemp_scalar_2,
         grid_scale = Δx, buoyancy_gradient = ᶜlinear_buoygrad,
+        apply_stability_limit = Val(false), apply_wall_limit = Val(false),
         ᶜK_u_field = p.scratch.ᶜtemp_scalar_4, ᶜK_h_field = p.scratch.ᶜtemp_scalar,
     )
     ᶜK_u_h = ᶜK.ᶜK_u
@@ -373,14 +374,22 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
     (; ᶜΦ) = p.core
     (; ᶜT, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice) = p.precomputed
     ᶜq_vap = @. lazy(TD.vapor_specific_humidity(ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice))
+    # Accumulated one gradient per broadcast: fusing all four spectral
+    # gradients into a single kernel overflows the CUDA compiler on
+    # topography-warped, deep-atmosphere spaces.
+    @. Yₜ.c.ρe_tot +=
+        wdivₕ(ᶜρ * ᶜK_h_h * gradₕ(TD.dry_static_energy(thermo_params, ᶜT, ᶜΦ)))
     @. Yₜ.c.ρe_tot += wdivₕ(
-        ᶜρ * ᶜK_h_h *
-        (
-            gradₕ(TD.dry_static_energy(thermo_params, ᶜT, ᶜΦ)) +
-            (TD.enthalpy_vapor(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_vap) +
-            (TD.enthalpy_liquid(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_liq) +
-            (TD.enthalpy_ice(thermo_params, ᶜT) + ᶜΦ) * gradₕ(ᶜq_ice)
-        ),
+        ᶜρ * ᶜK_h_h * (TD.enthalpy_vapor(thermo_params, ᶜT) + ᶜΦ) *
+        gradₕ(ᶜq_vap),
+    )
+    @. Yₜ.c.ρe_tot += wdivₕ(
+        ᶜρ * ᶜK_h_h * (TD.enthalpy_liquid(thermo_params, ᶜT) + ᶜΦ) *
+        gradₕ(ᶜq_liq),
+    )
+    @. Yₜ.c.ρe_tot += wdivₕ(
+        ᶜρ * ᶜK_h_h * (TD.enthalpy_ice(thermo_params, ᶜT) + ᶜΦ) *
+        gradₕ(ᶜq_ice),
     )
 
     # Total specific humidity, and its effect on the moist air mass

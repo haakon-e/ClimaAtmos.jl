@@ -2,9 +2,10 @@
 Tests for the horizontal component of the EDMFX SGS diffusive flux
 (`edmfx_sgs_horizontal_diffusive_flux_tendency!`): tendencies vanish for
 horizontally uniform states and on single-column geometry, the moist air mass
-tendency matches the `ρq_tot` tendency bitwise, the mixing-length grid-scale
-limit is directional, and incompatible closure combinations are rejected at
-model construction.
+tendency matches the `ρq_tot` tendency bitwise, the total-enthalpy tendency
+equals the sum of its dry-static-energy, vapor, liquid, and ice constituents,
+the mixing-length grid-scale limit is directional, and incompatible closure
+combinations are rejected at model construction.
 =#
 using Test
 import ClimaComms
@@ -161,6 +162,81 @@ box_config_dict(; extra...) = bomex_edmfx_config_dict(;
         Y, p; buoyancy_gradient = p.precomputed.ᶜlinear_buoygrad,
     )
     @test parent(ᶜl_buoygrad) == parent(ᶜl_default)
+end
+
+@testset "EDMFX total-enthalpy horizontal diffusion constituents (Bomex box)" begin
+    config = CA.AtmosConfig(
+        box_config_dict();
+        job_id = "edmfx_horizontal_diffusion_enthalpy_box_test",
+    )
+    (; Y, p, simulation) = generate_test_simulation(config)
+    t = simulation.integrator.t
+    FT = eltype(Y)
+
+    @. Y.c.ρtke = FT(0.5) * Y.c.ρ
+
+    # Independent horizontal variation in each enthalpy constituent.
+    ᶜx = Fields.coordinate_field(Y.c).x
+    @. p.precomputed.ᶜT += FT(2) * sin(FT(2π) * ᶜx / FT(6400))
+    @. p.precomputed.ᶜq_tot_nonneg +=
+        FT(1e-3) * sin(FT(2π) * ᶜx / FT(6400) + FT(0.5))
+    @. p.precomputed.ᶜq_liq = FT(2e-4) * (1 + sin(FT(2π) * ᶜx / FT(6400) + FT(1)))
+    @. p.precomputed.ᶜq_ice = FT(2e-4) * (1 + sin(FT(2π) * ᶜx / FT(6400) + FT(2)))
+
+    Yₜ = similar(Y)
+    Yₜ .= zero(eltype(Yₜ))
+    CA.edmfx_sgs_horizontal_diffusive_flux_tendency!(
+        Yₜ, Y, p, t, p.atmos.turbconv_model,
+    )
+
+    # Reproduce the production eddy diffusivity: horizontal node grid scale,
+    # centered buoyancy gradient.
+    Δx = Spaces.node_horizontal_length_scale(Spaces.horizontal_space(axes(Y.c)))
+    ᶜK_h = similar(Y.c.ρ)
+    CA.ᶜeddy_diffusivities!(
+        Y, p;
+        ᶜmixing_length_field = similar(Y.c.ρ),
+        grid_scale = Δx,
+        buoyancy_gradient = p.precomputed.ᶜlinear_buoygrad,
+        ᶜK_h_field = ᶜK_h,
+    )
+
+    thermo_params = CA.CAP.thermodynamics_params(p.params)
+    (; ᶜΦ) = p.core
+    (; ᶜT, ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice) = p.precomputed
+    ᶜq_vap = similar(Y.c.ρ)
+    @. ᶜq_vap = CA.TD.vapor_specific_humidity(ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice)
+
+    ᶜflux_dse = similar(Y.c.ρ)
+    ᶜflux_vap = similar(Y.c.ρ)
+    ᶜflux_liq = similar(Y.c.ρ)
+    ᶜflux_ice = similar(Y.c.ρ)
+    @. ᶜflux_dse = CA.wdivₕ(
+        Y.c.ρ * ᶜK_h * CA.gradₕ(CA.TD.dry_static_energy(thermo_params, ᶜT, ᶜΦ)),
+    )
+    @. ᶜflux_vap = CA.wdivₕ(
+        Y.c.ρ * ᶜK_h * (CA.TD.enthalpy_vapor(thermo_params, ᶜT) + ᶜΦ) *
+        CA.gradₕ(ᶜq_vap),
+    )
+    @. ᶜflux_liq = CA.wdivₕ(
+        Y.c.ρ * ᶜK_h * (CA.TD.enthalpy_liquid(thermo_params, ᶜT) + ᶜΦ) *
+        CA.gradₕ(ᶜq_liq),
+    )
+    @. ᶜflux_ice = CA.wdivₕ(
+        Y.c.ρ * ᶜK_h * (CA.TD.enthalpy_ice(thermo_params, ᶜT) + ᶜΦ) *
+        CA.gradₕ(ᶜq_ice),
+    )
+
+    # Each constituent carries a non-vacuous flux.
+    @test maximum(abs, parent(ᶜflux_dse)) > 0
+    @test maximum(abs, parent(ᶜflux_vap)) > 0
+    @test maximum(abs, parent(ᶜflux_liq)) > 0
+    @test maximum(abs, parent(ᶜflux_ice)) > 0
+
+    # The production ρe_tot tendency is the sum of the four constituents.
+    ᶜflux_total = similar(Y.c.ρ)
+    @. ᶜflux_total = ᶜflux_dse + ᶜflux_vap + ᶜflux_liq + ᶜflux_ice
+    @test parent(Yₜ.c.ρe_tot) ≈ parent(ᶜflux_total) rtol = FT(1e-10)
 end
 
 @testset "EDMFX updraft horizontal diffusion (Bomex box)" begin
