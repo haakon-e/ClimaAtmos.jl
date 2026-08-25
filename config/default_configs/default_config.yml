@@ -260,12 +260,18 @@ sgs_distribution:
 quadrature_order:
   help: "Quadrature order for SGS integration (1-5). Higher orders are more accurate but slower. Default: 3"
   value: 3
+microphysics_averaging_mode:
+  help: "Bulk-tendency averaging mode. 1-moment: [`instantaneous`, `linearized` (default), `rosenbrock_exact`]. 2-moment: [`manual` (default, also selected by the shared `linearized` default), `exact`, `manual_temperature`]."
+  value: "linearized"
 microphysics_n_substeps:
   help: "Number of susbteps for time averaging bulk microphysics tendencies without subgrid-scale quadrature. Default: 3"
   value: 3
 microphysics_n_substeps_quadrature:
   help: "Number of susbteps for time averaging bulk microphysics tendencies with subgrid-scale quadrature. Default: 2"
   value: 2
+microphysics_substep_callback:
+  help: "Fill the 2-moment microphysics tendency cache once per step, in a callback, instead of once per Runge-Kutta stage, so the IMEX loop sees a constant substep-averaged explicit forcing [`true`, `false` (default)]"
+  value: false
 fixed_terminal_velocity_liquid:
   help: "Use fixed terminal velocity for cloud liquid sedimentation [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true

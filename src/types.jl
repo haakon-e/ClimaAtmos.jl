@@ -7,6 +7,7 @@ import ClimaParams as CP
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import LazyArtifacts
 import CloudMicrophysics.Parameters as CMP
+import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
 
 """
     AbstractMicrophysicsModel
@@ -24,6 +25,12 @@ Subtypes:
   - `NonEquilibriumMicrophysics1M`: 1-moment non-equilibrium cloud and
     precipitation (`"1M"`).
   - `NonEquilibriumMicrophysics2M`: 2-moment warm rain with P3 ice (`"2M"`).
+
+Each non-equilibrium model carries a `tendency_mode`, the
+`CloudMicrophysics.BulkMicrophysicsTendencies.TendencyMode` its conversion rates
+are evaluated with, and the substep count that mode marches over the dynamics
+step. Both are selected by the YAML keys `microphysics_averaging_mode` and
+`microphysics_n_substeps`.
 """
 abstract type AbstractMicrophysicsModel end
 
@@ -49,6 +56,7 @@ struct EquilibriumMicrophysics0M <: AbstractMicrophysicsModel end
 
 """
     NonEquilibriumMicrophysics1M(;
+        tendency_mode = BMT.LinearizedAverage(),
         n_substeps = 3,
         n_substeps_quad = 2,
         process_options...,
@@ -59,9 +67,12 @@ Non-equilibrium 1-moment microphysics with prognostic cloud and precipitation ma
 Carries `ρq_tot`, `ρq_lcl`, `ρq_icl`, `ρq_rai`, and `ρq_sno`, with conversion
 rates from CloudMicrophysics.jl. Selected by `microphysics_model: "1M"`.
 
-The substep counts are handed to CloudMicrophysics' averaged tendency
-evaluation, which subdivides the dynamics step into substeps and returns the
-time-averaged rates; this keeps the explicit sources stable at large `dt`.
+`tendency_mode` selects how those rates are averaged over the dynamics step, and
+the substep counts say how many substeps that mode marches. Substepping
+subdivides the dynamics step and returns the time-averaged rates, which keeps
+the explicit sources stable at large `dt`. The count is passed at the call site
+rather than carried by the mode, so one mode object serves both the grid-mean
+and the SGS-quadrature path.
 
 `process_options` selects the variant used for each individual process; they are
 collected into a `CMP.Microphysics1MOptions`, which documents the full list of
@@ -94,6 +105,8 @@ also the `CMP.Microphysics1MOptions` defaults.
 
 # Fields
 
+  - `tendency_mode`: The `BMT.TendencyMode` the conversion rates are evaluated
+    with; `BMT.LinearizedAverage()` by default.
   - `n_substeps`: Number of substeps used when the tendencies are evaluated at
     grid-mean conditions (no SGS quadrature) [-].
   - `n_substeps_quad`: Number of substeps used when the tendencies are integrated
@@ -114,11 +127,14 @@ model = CA.NonEquilibriumMicrophysics1M(;
 )
 ```
 """
-struct NonEquilibriumMicrophysics1M{OPT} <: AbstractMicrophysicsModel
+struct NonEquilibriumMicrophysics1M{TM <: BMT.TendencyMode, OPT} <:
+       AbstractMicrophysicsModel
+    tendency_mode::TM  # bulk-tendency averaging mode
     n_substeps::Int  # number of microphysics substeps
     n_substeps_quad::Int  # number of microphysics substeps with sgs quadrature
     processes::OPT  # per-process variant selection (CMP.Microphysics1MOptions)
     function NonEquilibriumMicrophysics1M(;
+        tendency_mode = BMT.LinearizedAverage(),
         n_substeps = 3,
         n_substeps_quad = 2,
         process_options...,
@@ -129,23 +145,57 @@ struct NonEquilibriumMicrophysics1M{OPT} <: AbstractMicrophysicsModel
             cloud_ice_formation = CMP.TemperatureDependent(),
             process_options...,
         )
-        return new{typeof(processes)}(n_substeps, n_substeps_quad, processes)
+        return new{typeof(tendency_mode), typeof(processes)}(
+            tendency_mode, n_substeps, n_substeps_quad, processes,
+        )
     end
 end
 
 """
-    NonEquilibriumMicrophysics2M
+    NonEquilibriumMicrophysics2M(;
+        tendency_mode = BMT.rosenbrock_manual(), n_substeps = 1,
+    )
 
 Two-moment warm rain combined with the P3 predicted-particle-properties ice scheme.
 
 Cloud liquid and rain carry both mass and number, so the droplet size
-distribution responds to aerosol and dynamical forcing. Ice is represented by
-the P3 quartet: the ice mass `ρq_ice`, the ice number `ρn_ice`, the rime mass
-`ρq_rim`, and the rime volume `ρb_rim`. P3 is a single-category scheme, so
-`ρq_ice` holds all frozen water and the scheme carries neither the bulk cloud
-ice `ρq_icl` nor a snow category. Selected by `microphysics_model: "2M"`.
+distribution responds to aerosol and dynamical forcing. Ice is the P3 quartet
+`ρq_ice`, `ρn_ice`, `ρq_rim`, `ρb_rim`. P3 is a single-category scheme: `ρq_ice`
+holds all frozen water, so the scheme carries no snow category and replaces the
+bulk `ρq_icl` of the other schemes rather than adding to it. Selected by
+`microphysics_model: "2M"`.
+
+`tendency_mode` selects how the conversion rates are averaged over the dynamics
+step, and `n_substeps` says how many substeps that mode marches. The warm-rain
+and ice rates are strongly coupled and stiff, so the default is the
+manual-Jacobian Rosenbrock average rather than an instantaneous evaluation: it
+marches the whole state vector implicitly within the step and returns the
+step-averaged rates, which the IMEX loop then sees as a constant explicit
+forcing. The count is passed at the call site rather than carried by the mode.
+
+# Fields
+
+  - `tendency_mode`: The `BMT.TendencyMode` the conversion rates are evaluated
+    with; `BMT.rosenbrock_manual()` by default.
+  - `n_substeps`: Number of substeps the mode marches over the dynamics step [-].
+
+# Examples
+
+```julia
+model = ClimaAtmos.NonEquilibriumMicrophysics2M(; n_substeps = 3)
+```
 """
-struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
+struct NonEquilibriumMicrophysics2M{TM <: BMT.TendencyMode} <:
+       AbstractMicrophysicsModel
+    tendency_mode::TM  # bulk-tendency averaging mode
+    n_substeps::Int  # number of microphysics substeps
+    function NonEquilibriumMicrophysics2M(;
+        tendency_mode = BMT.rosenbrock_manual(),
+        n_substeps = 1,
+    )
+        return new{typeof(tendency_mode)}(tendency_mode, n_substeps)
+    end
+end
 
 """
     NonEquilibriumMicrophysics
@@ -174,7 +224,7 @@ const MoistMicrophysics = Union{
 Strategy for keeping the microphysical tracers nonnegative.
 
 The constrained tracers are the condensate tracers carried by the microphysics
-model (`ρq_lcl`, `ρq_icl` or `ρq_ice`, `ρq_rai`, `ρq_sno`); `q_tot` is
+model (`ρq_lcl`, `ρq_icl` or the P3 `ρq_ice`, `ρq_rai`, `ρq_sno`); `q_tot` is
 included as well when the `qtot` type parameter is `true`.
 
 Subtypes:
@@ -2185,6 +2235,10 @@ Group of moisture, cloud, and microphysics choices inside an
   - `cloud_model`: An `AbstractCloudModel`; `QuadratureCloud()` by default.
   - `microphysics_tendency_timestepping`: `Explicit()`, `Implicit()`, or
     `nothing` when there is no microphysics.
+  - `microphysics_substep_callback`: Whether a once-per-step callback owns the
+    2-moment microphysics tendency cache. When it does, the per-stage fill is
+    skipped and the IMEX loop sees one substep-averaged explicit forcing for the
+    whole step instead of a fresh one per Runge-Kutta stage; `false` by default.
   - `tracer_nonnegativity_method`: `nothing`, or a `TracerNonnegativityMethod`.
   - `sgs_quadrature`: `nothing`, or an `SGSQuadrature` used to integrate cloud
     and microphysics quantities over the subgrid-scale distribution.
@@ -2204,6 +2258,9 @@ water = ClimaAtmos.AtmosWater(;
     microphysics_model::MM = DryModel()
     cloud_model::CM = QuadratureCloud()
     microphysics_tendency_timestepping::MTTS = nothing
+    # Whether the once-per-step substep callback owns the 2-moment tendency
+    # cache fill. `Bool` is concrete, so this needs no type parameter of its own.
+    microphysics_substep_callback::Bool = false
     tracer_nonnegativity_method::TNM = nothing
     sgs_quadrature::SQ = nothing
     terminal_velocity_liquid::TVL = FixedTerminalVelocity()
@@ -2559,8 +2616,8 @@ Grouped into the sub-struct that owns each name; see that struct's docstring
 for the full list of admissible values.
 
   - [`AtmosWater`](@ref): `microphysics_model`, `cloud_model`,
-    `microphysics_tendency_timestepping`, `tracer_nonnegativity_method`,
-    `sgs_quadrature`, `terminal_velocity_mode`.
+    `microphysics_tendency_timestepping`, `microphysics_substep_callback`,
+    `tracer_nonnegativity_method`, `sgs_quadrature`, `terminal_velocity_mode`.
   - `SCMSetup`: `subsidence`, `external_forcing`, `ls_adv`,
     `advection_test`, `scm_coriolis`. Normally supplied by a `Setups` case.
   - [`AtmosRadiation`](@ref): `radiation_mode`, `insolation`.
@@ -2619,6 +2676,7 @@ The default AtmosModel provides:
   - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M()
   - `cloud_model`: GridScaleCloud(), QuadratureCloud()
   - `microphysics_tendency_timestepping`: Explicit(), Implicit()
+  - `microphysics_substep_callback`: Bool (fill the 2M tendency cache once per step)
   - `sgs_quadrature`: nothing or SGSQuadrature (subgrid-scale quadrature for microphysics tendencies)
   - `terminal_velocity_liquid`: FixedTerminalVelocity (default) or DiagnosticTerminalVelocity
   - `terminal_velocity_ice`: FixedTerminalVelocity (default) or DiagnosticTerminalVelocity

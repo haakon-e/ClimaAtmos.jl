@@ -13,7 +13,12 @@ Accepted values:
   - `"0M"`: `EquilibriumMicrophysics0M`, instantaneous removal of supersaturation.
   - `"1M"`: `NonEquilibriumMicrophysics1M`, built from the config keys parsed by
     `get_microphysics_1m_options`.
-  - `"2M"`: `NonEquilibriumMicrophysics2M`.
+  - `"2M"`: `NonEquilibriumMicrophysics2M`, built with `n_substeps` from
+    `microphysics_n_substeps`.
+
+Both non-equilibrium models also take a `tendency_mode` from
+`microphysics_averaging_mode`, through `get_microphysics_tendency_mode_1m` and
+`get_microphysics_tendency_mode_2m`.
 
 Any other value raises an error. `params` is accepted for interface uniformity with the
 other model getters and is unused.
@@ -25,12 +30,93 @@ function get_microphysics_model(parsed_args, params = nothing)
     elseif model_name == "0M"
         EquilibriumMicrophysics0M()
     elseif model_name == "1M"
-        NonEquilibriumMicrophysics1M(; get_microphysics_1m_options(parsed_args)...)
+        NonEquilibriumMicrophysics1M(;
+            tendency_mode = get_microphysics_tendency_mode_1m(parsed_args),
+            get_microphysics_1m_options(parsed_args)...,
+        )
     elseif model_name == "2M"
-        NonEquilibriumMicrophysics2M()
+        n_substeps = parsed_args["microphysics_n_substeps"]
+        tendency_mode = get_microphysics_tendency_mode_2m(parsed_args)
+        NonEquilibriumMicrophysics2M(; tendency_mode, n_substeps)
     else
         error(
             """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
+        )
+    end
+end
+
+"""
+    get_microphysics_tendency_mode_1m(parsed_args)
+
+Return the 1-moment bulk-tendency averaging mode selected by the
+`microphysics_averaging_mode` config key.
+
+Accepted values, mapped to `CloudMicrophysics.BulkMicrophysicsTendencies`:
+
+  - `"instantaneous"`: `Instantaneous()`, the raw rates at the current state.
+  - `"linearized"`: `LinearizedAverage()` (the default), repeated linearized
+    implicit substeps of those rates.
+  - `"rosenbrock_exact"`: `rosenbrock_exact()`, the same substepping with a
+    Jacobian from automatic differentiation instead of the linearized matrix.
+
+The substep count is a call-site argument of `bulk_microphysics_tendencies`, not
+a field of the mode, so it is threaded separately from the model.
+"""
+function get_microphysics_tendency_mode_1m(parsed_args)
+    BMT = CM.BulkMicrophysicsTendencies
+    mode_name = parsed_args["microphysics_averaging_mode"]
+    if mode_name == "instantaneous"
+        BMT.Instantaneous()
+    elseif mode_name == "linearized"
+        BMT.LinearizedAverage()
+    elseif mode_name == "rosenbrock_exact"
+        BMT.rosenbrock_exact()
+    else
+        error(
+            """Unknown microphysics_averaging_mode `$mode_name` for 1-moment \
+            microphysics. Expected: "instantaneous", "linearized" (default), or \
+            "rosenbrock_exact".""",
+        )
+    end
+end
+
+"""
+    get_microphysics_tendency_mode_2m(parsed_args)
+
+Return the 2-moment (warm rain plus P3 ice) bulk-tendency averaging mode
+selected by the `microphysics_averaging_mode` config key.
+
+Accepted values, mapped to the `RosenbrockAverage` presets of
+`CloudMicrophysics.BulkMicrophysicsTendencies`:
+
+  - `"manual"`: `rosenbrock_manual()`, the default, whose Jacobian is written
+    out by hand.
+  - `"exact"`: `rosenbrock_exact()`, the same march with a Jacobian from
+    automatic differentiation.
+  - `"manual_temperature"`: `rosenbrock_manual_temperature()`, which adds
+    temperature to the substep state vector and to the Jacobian.
+
+`"linearized"` is accepted as well and resolves to the default, because it is
+the shared default of `microphysics_averaging_mode` across the two schemes and
+names the same idea on the 1-moment side.
+
+The substep count is a call-site argument of `bulk_microphysics_tendencies`, not
+a field of the mode, so it is threaded separately from the model.
+"""
+function get_microphysics_tendency_mode_2m(parsed_args)
+    BMT = CM.BulkMicrophysicsTendencies
+    mode_name = parsed_args["microphysics_averaging_mode"]
+    if mode_name in ("manual", "linearized")
+        BMT.rosenbrock_manual()
+    elseif mode_name == "exact"
+        BMT.rosenbrock_exact()
+    elseif mode_name == "manual_temperature"
+        BMT.rosenbrock_manual_temperature()
+    else
+        error(
+            """Unknown microphysics_averaging_mode `$mode_name` for 2-moment \
+            microphysics. Expected: "manual" (default, also selected by the \
+            shared "linearized" default), "exact", or "manual_temperature".""",
         )
     end
 end
@@ -1129,10 +1215,12 @@ Assemble the `AtmosWater` group from a configuration.
 
 Combines `get_microphysics_model`, `get_cloud_model`, `get_sgs_quadrature`, and
 `get_tracer_nonnegativity_method`, and reads `implicit_microphysics` (which selects
-`Implicit` or `Explicit` microphysics timestepping) and `fixed_terminal_velocity`
-(which selects `FixedTerminalVelocity` with the four fixed fall speeds from `params`,
-or `DiagnosticTerminalVelocity`). Errors when 0-moment microphysics is requested
-without `use_sgs_quadrature`, and warns when the run is dry.
+`Implicit` or `Explicit` microphysics timestepping), `microphysics_substep_callback`
+(which hands the 2-moment tendency cache fill to a once-per-step callback), and
+`fixed_terminal_velocity` (which selects `FixedTerminalVelocity` with the four fixed
+fall speeds from `params`, or `DiagnosticTerminalVelocity`). Errors when 0-moment
+microphysics is requested without `use_sgs_quadrature`, and warns when the run is
+dry.
 
 Fixed terminal velocities are not implemented for 2-moment microphysics, which
 always sediments at diagnostic fall speeds. Requesting them together warns once
@@ -1195,6 +1283,7 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
         cloud_model,
         microphysics_tendency_timestepping = implicit_microphysics ? Implicit() :
                                              Explicit(),
+        microphysics_substep_callback = pa["microphysics_substep_callback"],
         tracer_nonnegativity_method = get_tracer_nonnegativity_method(pa),
         sgs_quadrature,
         terminal_velocity_liquid,
