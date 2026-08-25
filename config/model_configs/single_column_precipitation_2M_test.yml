@@ -17,6 +17,7 @@ implicit_diffusion: true
 approximate_linear_solve_iters: 2
 reproducibility_test: false
 diagnostics:
+  # No snow tracer: this scheme carries all frozen mass as P3 ice.
   - short_name: [hus, clw, cli, husra, cdnc, ncra, ta, wa]
     period: 500secs
   - short_name: [pr]

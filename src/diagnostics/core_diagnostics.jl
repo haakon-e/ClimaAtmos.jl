@@ -422,6 +422,57 @@ add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
     compute = compute_cli,
 )
 
+# P3 ice diagnostics (2-moment + P3 only; no CMIP standard names)
+###
+compute_ni(state, cache, time) =
+    compute_ni(state, cache, time, cache.atmos.microphysics_model)
+compute_ni(_, _, _, model) = error_diagnostic_variable("ni", model)
+compute_ni(state, _, _, ::NonEquilibriumMicrophysics2M) =
+# Grid-mean ρn_ice is not floored at the host constraint step. A residual negative
+# value is a numerically transient population, actively relaxed toward zero by the
+# scheme's own number adjustment, and every downstream process reads it as absent
+# rather than acting on its sign. Clamped here for display only.
+    @. lazy(max(0, specific(state.c.ρn_ice, state.c.ρ)))
+add_diagnostic_variable!(short_name = "ni", units = "kg⁻¹",
+    long_name = "Ice Number Specific Content",
+    comments = "Number of P3 ice particles per unit mass of air.",
+    compute = compute_ni,
+)
+
+compute_qrim(state, cache, time) =
+    compute_qrim(state, cache, time, cache.atmos.microphysics_model)
+compute_qrim(_, _, _, model) = error_diagnostic_variable("qrim", model)
+compute_qrim(state, _, _, ::NonEquilibriumMicrophysics2M) =
+    @. lazy(specific(state.c.ρq_rim, state.c.ρ))
+add_diagnostic_variable!(short_name = "qrim", units = "kg kg⁻¹",
+    long_name = "Rime Mass Specific Content",
+    comments = "Mass of rime on P3 ice per unit mass of air.",
+    compute = compute_qrim,
+)
+
+import CloudMicrophysics.Utilities: rime_mass_fraction, rime_density
+compute_frim(state, cache, time) =
+    compute_frim(state, cache, time, cache.atmos.microphysics_model)
+compute_frim(_, _, _, model) = error_diagnostic_variable("frim", model)
+compute_frim(state, _, _, ::NonEquilibriumMicrophysics2M) =
+    @. lazy(rime_mass_fraction(state.c.ρq_rim, state.c.ρq_ice))
+add_diagnostic_variable!(short_name = "frim", units = "",
+    long_name = "Rime Mass Fraction",
+    comments = "Rime mass fraction of P3 ice, `q_rim / q_ice` (0 where there is no ice).",
+    compute = compute_frim,
+)
+
+compute_rhorim(state, cache, time) =
+    compute_rhorim(state, cache, time, cache.atmos.microphysics_model)
+compute_rhorim(_, _, _, model) = error_diagnostic_variable("rhorim", model)
+compute_rhorim(state, _, _, ::NonEquilibriumMicrophysics2M) =
+    @. lazy(rime_density(state.c.ρq_rim, state.c.ρb_rim))
+add_diagnostic_variable!(short_name = "rhorim", units = "kg m^-3",
+    long_name = "Rime Density",
+    comments = "Bulk density of rime on P3 ice, `q_rim / b_rim` (0 where there is no rime volume).",
+    compute = compute_rhorim,
+)
+
 ###
 # Surface specific humidity (2d)
 ###
@@ -819,6 +870,8 @@ function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics)
 end
 
 function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics2M)
+    # P3 carries every frozen hydrometeor in a single category, so `ρq_ice`
+    # is total frozen mass, rime included, rather than cloud ice alone.
     out = cache.scratch.ᶠtemp_field_level
     iw = state.c.ρq_ice
     Operators.column_integral_definite!(out, iw)
@@ -829,7 +882,9 @@ add_diagnostic_variable!(short_name = "iwp", units = "kg m^-2",
     long_name = "Ice Water Path",
     standard_name = "atmosphere_mass_content_of_cloud_ice",
     comments = "The total mass of ice in cloud per unit area. \
-                Does not include precipitating hydrometeors.",
+                Does not include precipitating hydrometeors, except under the \
+                two-moment scheme, whose single P3 ice category holds all \
+                frozen mass, rime included.",
     compute = compute_iwp,
 )
 

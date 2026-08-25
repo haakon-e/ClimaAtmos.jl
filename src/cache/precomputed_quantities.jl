@@ -175,12 +175,6 @@ TODO: Reduce the number of cached values by computing them on the fly.
 """
 function precomputed_quantities(Y, atmos)
     FT = eltype(Y)
-    # TEMPORARY: 2-moment microphysics is broken under the CloudMicrophysics
-    # 0.37 compat bump (missing required `q_tot` arg) - block it here until
-    # that's fixed. Remove this assertion once compatibility is restored.
-    @assert !(
-        atmos.microphysics_model isa NonEquilibriumMicrophysics2M
-    ) "2-moment microphysics is temporarily disabled: incompatible with CloudMicrophysics 0.37 pending a fix."
     @assert !(atmos.microphysics_model isa DryModel) ||
             !(atmos.turbconv_model isa PrognosticEDMFX)
     @assert isnothing(atmos.turbconv_model) ||

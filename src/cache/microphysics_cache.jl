@@ -1333,14 +1333,16 @@ Dispatch on `microphysics_model`:
   - `EquilibriumMicrophysics0M`: the fluxes are column integrals of the
     density-weighted `q_tot` sink `ᶜρ_dq_tot_dt`, partitioned into rain and snow by
     the freezing temperature.
-  - `NonEquilibriumMicrophysics1M`: the fluxes are evaluated at the bottom cell
-    face from the level-1 specific humidities and terminal velocities (`ᶜwᵣ`,
-    `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted extrapolation of density to
-    the surface. Uses `p.scratch` scalars.
-  - `NonEquilibriumMicrophysics2M`: the same bottom-face evaluation over the
-    three sedimenting mass categories of the scheme (`ρq_rai`, `ρq_lcl`,
-    `ρq_ice`); `ρn_ice`, `ρq_rim`, and `ρb_rim` are not yet accounted for.
+  - `NonEquilibriumMicrophysics1M` and `NonEquilibriumMicrophysics2M`: the fluxes
+    are evaluated at the bottom cell face from the level-1 specific humidities and
+    terminal velocities (`ᶜwᵣ`, `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted
+    extrapolation of density to the surface. Uses `p.scratch` scalars.
   - Default: no-op.
+
+Under the two-moment scheme only the P3 ice mass reaches a surface flux. TODO:
+`ρn_ice`, `ρq_rim` and `ρb_rim` sediment out of the bottom cell with that mass,
+but no surface flux carries them, so the ice number and rime budgets are not
+closed at the lower boundary.
 
 Must be called after `set_microphysics_tendency_cache!` (0M needs the column
 `q_tot` sink) and after `set_precipitation_velocities!` (the non-equilibrium

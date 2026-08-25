@@ -403,7 +403,10 @@ function default_diagnostics(
 )
     # No snow tracer: this scheme carries all frozen mass as P3 ice, so the
     # snow-specific diagnostics of a warm-rain scheme have nothing behind them.
-    precip_diagnostics = ["husra", "rwp", "cdnc", "ncra"]
+    # The P3 ice moments join the defaults: without them the scheme's whole distinguishing
+    # state, the ice number and the rime pair, cannot be written out at all.
+    precip_diagnostics =
+        ["husra", "rwp", "cdnc", "ncra", "ni", "qrim", "frim", "rhorim"]
     average_func = frequency_averages(duration)
     return [
         _moist_default_diagnostics(duration, start_date, t_start; output_writer)...,
