@@ -146,22 +146,9 @@ NVTX.@annotate function prep_hyperdiffusion_tendency!(Yₜ, Y, p, t)
         ),
     )
     if MatrixFields.has_field(Y, @name(c.ρq_tot))
-        if p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-            NonEquilibriumMicrophysics2M}
-            @. ᶜ∇²q_tot_eff = wdivₕ(
-                gradₕ(
-                    specific(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno, Y.c.ρ) -
-                    q_tot_r(thermo_params, ᶜp),
-                ),
-            )
-        else
-            @. ᶜ∇²q_tot_eff = wdivₕ(
-                gradₕ(
-                    specific(Y.c.ρq_tot, Y.c.ρ) -
-                    q_tot_r(thermo_params, ᶜp),
-                ),
-            )
-        end
+        ᶜq_tot_eff = ᶜdiffusing_water(Y, p)
+        @. ᶜ∇²q_tot_eff =
+            wdivₕ(gradₕ(ᶜq_tot_eff - q_tot_r(thermo_params, ᶜp)))
     end
 
     if diffuse_tke
@@ -193,23 +180,9 @@ NVTX.@annotate function prep_hyperdiffusion_tendency!(Yₜ, Y, p, t)
                     sd_r(thermo_params, ᶜp),
                 ),
             )
-            if p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                NonEquilibriumMicrophysics2M}
-                @. ᶜ∇²q_tot_effʲs.:($$j) = wdivₕ(
-                    gradₕ(
-                        Y.c.sgsʲs.:($$j).q_tot -
-                        Y.c.sgsʲs.:($$j).q_rai -
-                        Y.c.sgsʲs.:($$j).q_sno -
-                        q_tot_r(thermo_params, ᶜp),
-                    ),
-                )
-            else
-                @. ᶜ∇²q_tot_effʲs.:($$j) = wdivₕ(
-                    gradₕ(
-                        Y.c.sgsʲs.:($$j).q_tot - q_tot_r(thermo_params, ᶜp),
-                    ),
-                )
-            end
+            ᶜq_tot_effʲ = ᶜsgs_diffusing_water(Y, p, j)
+            @. ᶜ∇²q_tot_effʲs.:($$j) =
+                wdivₕ(gradₕ(ᶜq_tot_effʲ - q_tot_r(thermo_params, ᶜp)))
         end
     end
 end
@@ -439,18 +412,22 @@ DSSed Laplacians in `p.hyperdiff`.
 
 Increments (each with a minus sign):
 
-  - `ρq_tot` is hyperdiffused on `q_tot_eff = q_tot - q_rai - q_sno` and the
-    resulting mass tendency is applied to `Yₜ.c.ρq_tot` and `Yₜ.c.ρ` (so water
-    hyperdiffusion moves mass consistently). Cloud mass species (`ρq_lcl` and
-    the cloud-ice mass, `ρq_icl` or the P3 `ρq_ice`) receive their share by
-    pure scaling of that tendency with the clipped ratio
-    `min(q_μ/q_tot_eff, 1)`; the number densities paired with them scale
-    proportionally. Rain, snow, and rain number density (`ρq_rai`, `ρq_sno`,
-    `ρn_rai`) receive no hyperdiffusion.
+  - `ρq_tot` is hyperdiffused on the water that diffuses, `q_tot_eff` (see
+    `ᶜdiffusing_water`), and the resulting mass tendency is applied to
+    `Yₜ.c.ρq_tot` and `Yₜ.c.ρ` (so water hyperdiffusion moves mass
+    consistently). Each suspended condensate category of
+    `condensate_moment_groups` receives its share by pure scaling of that
+    tendency with the clipped ratio `min(q_μ/q_tot_eff, 1)`, applied to the
+    mass moment and, with the same relative increment, to every companion
+    moment of the category, so that hyperdiffusion cannot change the mean
+    particle mass, the rime mass fraction, or the rime density. Rain, snow,
+    and rain number density (`ρq_rai`, `ρq_sno`, `ρn_rai`) receive no
+    hyperdiffusion.
   - Every passive (non-microphysics) grid-mean tracer `Yₜ.c.ρχ`:
     `ν₄_scalar * ∇⋅(ρ ∇∇²χ)`.
   - For `PrognosticEDMFX`, `Yₜ.c.sgsʲs.:(j).q_tot` and the compensating
-    `Yₜ.c.sgsʲs.:(j).ρa` term, plus every auto-discovered SGS tracer (with its own
+    `Yₜ.c.sgsʲs.:(j).ρa` term, the same per-category distribution over
+    `sgs_condensate_moment_groups`, plus every passive SGS tracer (with its own
     prep → DSS → apply cycle through the shared scratch field `ᶜ∇²sgs_tracerʲs`).
 
 Requires DSS to have been applied to the pairs from
@@ -471,11 +448,11 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     # Grid-mean total-water hyperdiff via the single ∇²q_tot_eff field.
     # The resulting `ρq_tot_hyperdiff` is applied to ρq_tot and ρ (in
     # divergence form for total-water mass conservation) and then
-    # *distributed* to each cloud mass prognostic by pure scaling with the
+    # *distributed* to each condensate category by pure scaling with the
     # clipped ratio `min(q_μ/q_tot_eff, 1)`. This intentionally drops the
     # per-species divergence form — the alternative flux distribution
     # implies advecting each species at ν₀·∇³q_t/q_t, which explodes in
-    # dry regions. Rain, snow and n_rai do not hyperdiffuse.
+    # dry regions. Rain and snow do not hyperdiffuse.
     if MatrixFields.has_field(Y, @name(c.ρq_tot))
         (; ᶜ∇²q_tot_eff) = p.hyperdiff
         ᶜρ = Y.c.ρ
@@ -487,52 +464,39 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
         # clipped mass fraction `min(q_μ/q_t_eff, 1)`. This is NOT
         # divergence form for the individual species.
         #
-        # The number densities paired with a cloud mass are made proportional
-        # to it via dρn/n = dρq/q, i.e. dρn = (ρn/ρq) · dρq. That preserves
-        # the mean particle mass across the hyperdiff. Cloud ice has no
-        # paired moment here: neither the bulk `ρq_icl` nor the P3 `ρq_ice`
-        # takes its number density along, so `ρn_ice` keeps the passive ∇⁴
-        # tendency of the fallthrough below.
+        # Every companion moment of a category (number concentration, and for
+        # P3 the rime mass and rime volume) is scaled with the mass moment,
+        # dρχ/ρχ = dρq/ρq, so hyperdiffusion leaves the mean particle mass,
+        # the rime mass fraction and the rime density of a category unchanged.
         ᶜratio = p.scratch.ᶜtemp_scalar_2
-        ᶜρq_tot_eff =
-            p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                NonEquilibriumMicrophysics2M} ?
-            (@. lazy(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno)) : (@. lazy(Y.c.ρq_tot))
-        for (ρq_name, ρn_names) in (
-            (@name(c.ρq_lcl), (@name(c.ρn_lcl),)),
-            (@name(c.ρq_icl), ()),
-            (@name(c.ρq_ice), ()),
-        )
-            MatrixFields.has_field(Y, ρq_name) || continue
-            ᶜρq = MatrixFields.get_field(Y, ρq_name)
-            ᶜρqₜ = MatrixFields.get_field(Yₜ, ρq_name)
-            @. ᶜratio =
-                max(FT(0), min(FT(1), ᶜρq / max(ᶜρq_tot_eff, ϵ_FT)))
+        ᶜq_tot_eff = ᶜdiffusing_water(Y, p)
+        for (ρq_name, ρχ_names) in condensate_moment_groups(Y)
+            ᶜρq = MatrixFields.get_field(Y.c, ρq_name)
+            ᶜρqₜ = MatrixFields.get_field(Yₜ.c, ρq_name)
+            @. ᶜratio = max(
+                FT(0),
+                min(FT(1), specific(ᶜρq, ᶜρ) / max(ᶜq_tot_eff, ϵ_FT)),
+            )
             @. ᶜρqₜ -= ᶜratio * ᶜρq_tot_hyperdiff
-            for ρn_name in ρn_names
-                MatrixFields.has_field(Y, ρn_name) || continue
-                ᶜρn = MatrixFields.get_field(Y, ρn_name)
-                ᶜρnₜ = MatrixFields.get_field(Yₜ, ρn_name)
-                @. ᶜρnₜ -=
-                    ᶜratio * max(FT(0), ᶜρn) / max(ᶜρq, ϵ_FT) * ᶜρq_tot_hyperdiff
+            for ρχ_name in ρχ_names
+                ᶜρχ = MatrixFields.get_field(Y.c, ρχ_name)
+                ᶜρχₜ = MatrixFields.get_field(Yₜ.c, ρχ_name)
+                @. ᶜρχₜ -=
+                    ᶜratio * max(FT(0), ᶜρχ) / max(ᶜρq, ϵ_FT) *
+                    ᶜρq_tot_hyperdiff
             end
         end
     end
 
-    _microphysics_names = (
-        @name(ρq_lcl), @name(ρq_icl), @name(ρq_ice), @name(ρq_rai),
-        @name(ρq_sno), @name(ρn_lcl), @name(ρn_rai),
-    )
     # TODO: Since we are not applying the limiter to density (or area-weighted
     # density), the mass redistributed by hyperdiffusion will not be conserved
     # by the limiter. Is this a significant problem?
     foreach_gs_tracer(Yₜ, ᶜ∇²specific_tracers) do ᶜρχₜ, ᶜ∇²χ, ρχ_name
-        # ρq_tot is handled via the flux above; cloud species (lcl, icl or
-        # ice, n_lcl) are handled via the tendency split above; rain/snow/n_rai
+        # ρq_tot is handled via the flux above, and every moment of every
+        # condensate category through the tendency split above; rain and snow
         # do not hyperdiffuse. Everything else falls through and gets its
         # standard ∇⁴ tendency.
-        ρχ_name == @name(ρq_tot) && return
-        ρχ_name in _microphysics_names && return
+        ρχ_name in microphysics_tracer_names(Y) && return
         @. ᶜρχₜ -= ν₄_scalar * wdivₕ(Y.c.ρ * gradₕ(ᶜ∇²χ))
     end
 
@@ -547,51 +511,30 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
                 Y.c.sgsʲs.:($$j).ρa / (1 - Y.c.sgsʲs.:($$j).q_tot) *
                 ᶜq_totʲ_hyperdiff
             # SGS species distribution — same tendency-scaling scheme as
-            # the grid mean above.
+            # the grid mean above, over the same condensate categories.
             ᶜratioⱼ = p.scratch.ᶜtemp_scalar_2
-            ᶜq_tot_effⱼ =
-                p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                    NonEquilibriumMicrophysics2M} ?
-                (@. lazy(
-                    Y.c.sgsʲs.:($$j).q_tot -
-                    Y.c.sgsʲs.:($$j).q_rai -
-                    Y.c.sgsʲs.:($$j).q_sno,
-                )) : (@. lazy(Y.c.sgsʲs.:($$j).q_tot))
-            for (χⱼ_name, nⱼ_names) in (
-                (@name(q_lcl), (@name(n_lcl),)),
-                (@name(q_icl), ()),
-                (@name(q_ice), ()),
-            )
-                MatrixFields.has_field(Y.c.sgsʲs.:($j), χⱼ_name) || continue
+            ᶜq_tot_effⱼ = ᶜsgs_diffusing_water(Y, p, j)
+            for (χⱼ_name, χⱼ_companion_names) in sgs_condensate_moment_groups(Y)
                 ᶜχⱼ = MatrixFields.get_field(Y.c.sgsʲs.:($j), χⱼ_name)
                 ᶜχⱼₜ = MatrixFields.get_field(Yₜ.c.sgsʲs.:($j), χⱼ_name)
                 @. ᶜratioⱼ =
                     max(FT(0), min(FT(1), ᶜχⱼ / max(ᶜq_tot_effⱼ, ϵ_FT)))
                 @. ᶜχⱼₜ -= ᶜratioⱼ * ᶜq_totʲ_hyperdiff
-                for nⱼ_name in nⱼ_names
-                    MatrixFields.has_field(Y.c.sgsʲs.:($j), nⱼ_name) || continue
-                    ᶜnⱼ = MatrixFields.get_field(Y.c.sgsʲs.:($j), nⱼ_name)
-                    ᶜnⱼₜ = MatrixFields.get_field(Yₜ.c.sgsʲs.:($j), nⱼ_name)
-                    @. ᶜnⱼₜ -=
-                        ᶜratioⱼ * max(FT(0), ᶜnⱼ) / max(ᶜχⱼ, ϵ_FT) *
+                for ψⱼ_name in χⱼ_companion_names
+                    ᶜψⱼ = MatrixFields.get_field(Y.c.sgsʲs.:($j), ψⱼ_name)
+                    ᶜψⱼₜ = MatrixFields.get_field(Yₜ.c.sgsʲs.:($j), ψⱼ_name)
+                    @. ᶜψⱼₜ -=
+                        ᶜratioⱼ * max(FT(0), ᶜψⱼ) / max(ᶜχⱼ, ϵ_FT) *
                         ᶜq_totʲ_hyperdiff
                 end
             end
         end
         # Passive (non-microphysics) SGS tracers keep their independent ∇⁴
         # tendency. Cloud SGS species are handled via the q_tot_effⱼ flux
-        # split above; rain/snow/n_rai do not hyperdiffuse.
-        _microphysics_sgs_names = (
-            @name(q_lcl), @name(q_icl), @name(q_ice), @name(q_rai),
-            @name(q_sno), @name(n_lcl), @name(n_rai),
-        )
+        # split above; rain and snow do not hyperdiffuse.
         if !isempty(sgs_tracer_names(Y))
             (; ᶜ∇²sgs_tracerʲs) = p.hyperdiff
-            for χ_name in sgs_tracer_names(Y)
-                # `continue`, not `return`: this is a plain for-loop, not a
-                # do-block, so `return` would exit the whole function and
-                # skip any passive tracers after a microphysics one.
-                χ_name in _microphysics_sgs_names && continue
+            for χ_name in passive_sgs_tracer_names(Y)
                 for j in 1:n
                     ᶜχʲ = MatrixFields.get_field(Y.c.sgsʲs.:($j), χ_name)
                     @. ᶜ∇²sgs_tracerʲs.:($$j) = wdivₕ(gradₕ(ᶜχʲ))

@@ -1009,16 +1009,42 @@ end
 """
     ᶜdiffusing_water(Y, p)
 
-Return the lazy specific humidity of the water that diffuses,
-`q_tot_eff = q_tot - q_rai - q_sno`. Rain and snow are excluded because they
-sediment rather than follow the turbulent flow; with an equilibrium scheme
-there is no separate precipitation mass and this is `q_tot`.
+Return the lazy specific humidity of the water that diffuses, `q_tot_eff`:
+total water less every precipitating mass the state carries. Precipitation is
+excluded because it sediments rather than following the turbulent flow.
+
+Which masses those are follows from the state rather than from the name of the
+scheme. A non-equilibrium scheme with cloud ice and snow excludes `q_rai` and
+`q_sno`; P3, whose single ice mass covers all frozen hydrometeors and which has
+no prognostic snow, excludes `q_rai` alone. With an equilibrium scheme there is
+no separate precipitation mass and this is `q_tot`.
 """
-ᶜdiffusing_water(Y, p) =
-    p.atmos.microphysics_model isa
-    Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M} ?
-    (@. lazy(specific(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno, Y.c.ρ))) :
-    (@. lazy(specific(Y.c.ρq_tot, Y.c.ρ)))
+function ᶜdiffusing_water(Y, p)
+    p.atmos.microphysics_model isa NonEquilibriumMicrophysics ||
+        return @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
+    return MatrixFields.has_field(Y.c, @name(ρq_sno)) ?
+           (@. lazy(specific(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno, Y.c.ρ))) :
+           (@. lazy(specific(Y.c.ρq_tot - Y.c.ρq_rai, Y.c.ρ)))
+end
+
+"""
+    ᶜsgs_diffusing_water(Y, p, j)
+
+Return the lazy specific humidity of the water that diffuses in updraft `j`,
+the subdomain counterpart of `ᶜdiffusing_water`: the subdomain total water less
+every precipitating mass the subdomain carries.
+
+Subdomain scalars are already specific, so no density weighting is removed
+here.
+"""
+function ᶜsgs_diffusing_water(Y, p, j)
+    ᶜsgsʲ = Y.c.sgsʲs.:($j)
+    p.atmos.microphysics_model isa NonEquilibriumMicrophysics ||
+        return @. lazy(ᶜsgsʲ.q_tot)
+    return MatrixFields.has_field(ᶜsgsʲ, @name(q_sno)) ?
+           (@. lazy(ᶜsgsʲ.q_tot - ᶜsgsʲ.q_rai - ᶜsgsʲ.q_sno)) :
+           (@. lazy(ᶜsgsʲ.q_tot - ᶜsgsʲ.q_rai))
+end
 
 """
     gradient_richardson_number(params, ᶜN²_eff, ᶜstrain_rate_norm)

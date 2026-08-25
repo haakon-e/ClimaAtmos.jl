@@ -14,8 +14,6 @@ include("test_helpers.jl")
 @testset "Sedimentation velocity names" begin
     @test CA.sedimentation_velocity_name(@name(ρq_lcl)) == @name(ᶜwₗ)
     @test CA.sedimentation_velocity_name(@name(ρq_icl)) == @name(ᶜwᵢ)
-    # The P3 ice mass sediments with the same ice velocity as the bulk ice
-    @test CA.sedimentation_velocity_name(@name(ρq_ice)) == @name(ᶜwᵢ)
     @test CA.sedimentation_velocity_name(@name(ρq_rai)) == @name(ᶜwᵣ)
     @test CA.sedimentation_velocity_name(@name(ρq_sno)) == @name(ᶜwₛ)
     @test CA.sedimentation_velocity_name(@name(ρn_lcl)) == @name(ᶜwₙₗ)
@@ -29,8 +27,6 @@ include("test_helpers.jl")
 
     @test CA.sgs_sedimentation_velocity_name(@name(q_lcl)) ==
           @name(ᶜwₗʲs.:(1))
-    @test CA.sgs_sedimentation_velocity_name(@name(q_ice)) ==
-          @name(ᶜwᵢʲs.:(1))
     @test CA.sgs_sedimentation_velocity_name(@name(n_rai)) ==
           @name(ᶜwₙᵣʲs.:(1))
     @test isnothing(CA.sgs_sedimentation_velocity_name(@name(q_tot)))
@@ -41,11 +37,9 @@ end
     @test CA.condensate_phase(@name(ρq_lcl)) == TD.Liquid()
     @test CA.condensate_phase(@name(ρq_rai)) == TD.Liquid()
     @test CA.condensate_phase(@name(ρq_icl)) == TD.Ice()
-    @test CA.condensate_phase(@name(ρq_ice)) == TD.Ice()
     @test CA.condensate_phase(@name(ρq_sno)) == TD.Ice()
     # SGS / specific names
     @test CA.condensate_phase(@name(q_rai)) == TD.Liquid()
-    @test CA.condensate_phase(@name(q_ice)) == TD.Ice()
     @test CA.condensate_phase(@name(q_sno)) == TD.Ice()
     # number concentrations and non-condensates have no phase
     @test isnothing(CA.condensate_phase(@name(ρn_lcl)))
@@ -155,50 +149,81 @@ end
     for name in CA.sedimenting_sgs_tracer_names(Y_1m)
         @test !isnothing(CA.sgs_sedimentation_velocity_name(name))
     end
+end
 
-    # 2M+P3 grid-mean state: the single ice mass `ρq_ice` stands in for
-    # `ρq_icl`, and the scheme carries no snow category
+@testset "Condensate moment groups" begin
+    (; cent_space) = get_cartesian_spaces()
+    FT = Float32
+    coords = Fields.coordinate_field(cent_space)
+
+    sgs_type = @NamedTuple{
+        ρa::FT, mse::FT, q_tot::FT,
+        q_lcl::FT, n_lcl::FT, q_rai::FT, n_rai::FT, q_gas_A::FT,
+    }
     Y_p3 = (;
         c = similar(
             coords,
-            NamedTuple{
-                (
-                    :ρ,
-                    :ρe_tot,
-                    :ρq_tot,
-                    :ρq_lcl,
-                    :ρq_ice,
-                    :ρq_rai,
-                    :ρn_lcl,
-                    :ρn_rai,
-                    :ρn_ice,
-                    :ρq_rim,
-                    :ρb_rim,
-                ),
-                NTuple{11, FT},
-            },
+            @NamedTuple{
+                ρ::FT, ρe_tot::FT, ρq_tot::FT,
+                ρq_lcl::FT, ρn_lcl::FT, ρq_rai::FT, ρn_rai::FT,
+                ρq_ice::FT, ρn_ice::FT, ρq_rim::FT, ρb_rim::FT,
+                ρq_gas_A::FT, sgsʲs::Tuple{sgs_type},
+            }
         ),
     )
 
-    @test CA.sedimenting_tracer_names(Y_p3) == (
-        @name(ρq_lcl),
-        @name(ρq_ice),
-        @name(ρq_rai),
-        @name(ρn_lcl),
-        @name(ρn_rai),
-        @name(ρn_ice),
-        @name(ρq_rim),
-        @name(ρb_rim),
+    groups = CA.condensate_moment_groups(Y_p3)
+    @test groups == (
+        (@name(ρq_lcl), (@name(ρn_lcl),)),
+        (@name(ρq_ice), (@name(ρn_ice), @name(ρq_rim), @name(ρb_rim))),
     )
-    @test CA.sedimenting_mass_names(Y_p3) ==
-          (@name(ρq_lcl), @name(ρq_ice), @name(ρq_rai))
-    @test CA.passive_gs_tracer_names(Y_p3) == ()
-    for name in CA.sedimenting_tracer_names(Y_p3)
-        @test !isnothing(CA.sedimentation_velocity_name(name))
+
+    # The rime mass and the rime volume are moments of the ice category, and
+    # both leave the passive tracer path only while they stay companions of
+    # the ice mass. Losing either would change the implied rime density
+    # through transport alone, with no other symptom.
+    ice_companions = last(groups[2])
+    @test (@name(ρq_rim) in ice_companions) ==
+          (@name(ρb_rim) in ice_companions)
+    @test @name(ρn_ice) in ice_companions
+    # The rime volume is not a mass.
+    @test !(@name(ρb_rim) in CA.gs_sedimenting_mass_candidates)
+
+    # Every moment that a transport site distributes must be registered as a
+    # water tracer, or it would take both its share of the aggregate water
+    # tendency and an independent passive tendency.
+    for (ρq_name, ρχ_names) in groups
+        for name in (ρq_name, ρχ_names...)
+            @test !(name in CA.passive_gs_tracer_names(Y_p3))
+        end
     end
-    for name in CA.sedimenting_mass_names(Y_p3)
-        @test !isnothing(CA.condensate_phase(name))
-    end
+    @test @name(ρq_gas_A) in CA.passive_gs_tracer_names(Y_p3)
+
+    # The subdomain groups mirror the grid-mean ones, restricted to the
+    # moments the subdomain carries.
+    @test CA.sgs_condensate_moment_groups(Y_p3) ==
+          ((@name(q_lcl), (@name(n_lcl),)),)
+
+    # 1M carries no number concentrations, so each category is its mass alone.
+    Y_1m_gm = (;
+        c = similar(
+            coords,
+            @NamedTuple{
+                ρ::FT, ρe_tot::FT, ρq_tot::FT,
+                ρq_lcl::FT, ρq_icl::FT, ρq_rai::FT, ρq_sno::FT,
+            }
+        ),
+    )
+    @test CA.condensate_moment_groups(Y_1m_gm) ==
+          ((@name(ρq_lcl), ()), (@name(ρq_icl), ()))
+    @test CA.sgs_condensate_moment_groups(Y_1m_gm) == ()
+
+    # A dry state has no condensate at all.
+    Y_dry = (;
+        c = similar(coords, NamedTuple{(:ρ, :ρe_tot), Tuple{FT, FT}}),
+    )
+    @test CA.condensate_moment_groups(Y_dry) == ()
+    @test CA.sgs_condensate_moment_groups(Y_dry) == ()
 end
 
 @testset "Name lifting" begin

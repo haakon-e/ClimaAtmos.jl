@@ -2,11 +2,11 @@
 ##### Process-based tracer classification
 #####
 ##### Central definitions of which tracers participate in which physical
-##### process (sedimentation, diffusion, vertical advection, entrainment),
-##### and of per-tracer process properties (sedimentation velocity names,
-##### condensate phase). All name lists are filtered by the fields actually
-##### present in the state `Y`, so a tracer that is added to the state
-##### automatically opts into the processes that act on it.
+##### process (sedimentation, transport, diffusion, vertical advection,
+##### entrainment), and of per-tracer process properties (sedimentation
+##### velocity names, condensate phase). All name lists are filtered by the
+##### fields actually present in the state `Y`, so a tracer that is added to
+##### the state automatically opts into the processes that act on it.
 #####
 ##### Grid-scale names are relative to `Y.c` (e.g. `@name(ρq_rai)`), matching
 ##### `gs_tracer_names`. SGS names are relative to the first updraft
@@ -59,17 +59,13 @@ already indexed into the per-updraft tuple, e.g. `@name(ᶜwᵣʲs.:(1))`.
 sgs_sedimentation_velocity_name(χ_name) =
     χ_name == @name(q_lcl) ? @name(ᶜwₗʲs.:(1)) :
     χ_name == @name(q_icl) ? @name(ᶜwᵢʲs.:(1)) :
-    χ_name == @name(q_ice) ? @name(ᶜwᵢʲs.:(1)) :
     χ_name == @name(q_rai) ? @name(ᶜwᵣʲs.:(1)) :
     χ_name == @name(q_sno) ? @name(ᶜwₛʲs.:(1)) :
     χ_name == @name(n_lcl) ? @name(ᶜwₙₗʲs.:(1)) :
     χ_name == @name(n_rai) ? @name(ᶜwₙᵣʲs.:(1)) : nothing
 
 # Candidate lists fix a deterministic order (masses, then number
-# concentrations, then P3 rime quantities) for all process loops. The bulk
-# cloud-ice mass `ρq_icl` of the 1-moment and 2-moment schemes and the single
-# P3 ice mass `ρq_ice` are mutually exclusive: a state carries one or the
-# other, never both, so both appear here and the presence filter picks one.
+# concentrations, then P3 rime quantities) for all process loops.
 """
     gs_sedimenting_tracer_candidates
 
@@ -80,8 +76,12 @@ concentrations, then P3 rime quantities.
 The list is a superset of what any one microphysics model carries; filtering
 against the fields actually present in `Y` happens in
 `sedimenting_tracer_names`. Membership is also used directly, e.g. in
-`vertical_diffusion_boundary_layer.jl`, to decide which tracers get the
-rescaled eddy diffusivity.
+`hyperdiffusion.jl`, to decide which tracers are water rather than passive
+tracers.
+
+Both ice-mass names appear, `ρq_icl` for the schemes whose ice is cloud ice
+alone and `ρq_ice` for P3, whose single ice mass covers all frozen
+hydrometeors; no state carries both.
 """
 const gs_sedimenting_tracer_candidates = (
     @name(ρq_lcl),
@@ -120,7 +120,6 @@ sediment, in the same canonical order as
 const sgs_sedimenting_tracer_candidates = (
     @name(q_lcl),
     @name(q_icl),
-    @name(q_ice),
     @name(q_rai),
     @name(q_sno),
     @name(n_lcl),
@@ -133,7 +132,7 @@ SGS `@name`s (relative to `Y.c.sgsʲs.:(1)`) of the sedimenting condensate
 *mass* tracers, whose sedimentation also transports the updraft `q_tot`.
 """
 const sgs_sedimenting_mass_candidates =
-    (@name(q_lcl), @name(q_icl), @name(q_ice), @name(q_rai), @name(q_sno))
+    (@name(q_lcl), @name(q_icl), @name(q_rai), @name(q_sno))
 
 """
     sedimenting_tracer_names(Y)
@@ -211,6 +210,114 @@ _sedimenting_sgs_names(::Val{true}, Y, candidates) =
         name -> MatrixFields.has_field(Y.c.sgsʲs.:(1), name),
         candidates,
     )
+
+# ============================================================================
+# Condensate categories
+# ============================================================================
+
+"""
+    gs_condensate_moment_candidates
+
+Grid-scale `@name`s (relative to `Y.c`) of the prognostic moments of every
+suspended condensate category, as `(mass_name, companion_names)` pairs: the
+mass moment of the category first, then the remaining moments of the same
+category. A category with a single prognostic moment has an empty companion
+list.
+
+The pairing exists so that a category is transported as one object. The mass
+moment takes its share of the aggregate suspended-water tendency, and each
+companion moment receives the same relative increment, `dρχ/ρχ = dρq/ρq`.
+Transport therefore leaves the mean particle mass `q/n`, the rime mass
+fraction `q_rim/q_ice`, and the rime density `q_rim/b_rim` unchanged: a
+transport operator moves a particle population between cells, but it cannot
+turn it into a different population. A moment left out of these lists is
+transported on its own, which is correct for a passive tracer and wrong for a
+moment of a category that is transported here.
+
+Cloud ice appears under two mass names: `ρq_icl` for the schemes whose ice is
+cloud ice alone, and `ρq_ice` for P3, whose single ice mass covers all frozen
+hydrometeors. No state carries both, so `condensate_moment_groups` selects
+whichever one the state has.
+
+The precipitating masses `ρq_rai` and `ρq_sno` are deliberately absent: they
+sediment rather than follow the flow, and receive no transport of this kind at
+all.
+"""
+const gs_condensate_moment_candidates = (
+    (@name(ρq_lcl), (@name(ρn_lcl),)),
+    (@name(ρq_icl), ()),
+    (@name(ρq_ice), (@name(ρn_ice), @name(ρq_rim), @name(ρb_rim))),
+)
+
+"""
+    condensate_moment_groups(Y)
+
+Return the `(mass_name, companion_names)` groups of
+`gs_condensate_moment_candidates` that the state `Y` carries: the groups whose
+mass moment is a field of `Y.c`, with each companion list narrowed to the
+companions that are fields of `Y.c` as well.
+
+All names are relative to `Y.c`. Every transport site that distributes an
+aggregate water tendency over the suspended condensate iterates this, so the
+categories are transported identically by hyperdiffusion, the viscous sponge,
+the boundary-layer vertical diffusion, and the EDMFX SGS diffusive fluxes.
+"""
+condensate_moment_groups(Y) = unrolled_map(
+    group -> (
+        first(group),
+        unrolled_filter(
+            name -> MatrixFields.has_field(Y.c, name),
+            last(group),
+        ),
+    ),
+    unrolled_filter(
+        group -> MatrixFields.has_field(Y.c, first(group)),
+        gs_condensate_moment_candidates,
+    ),
+)
+
+"""
+    sgs_condensate_moment_groups(Y)
+
+SGS counterpart of `condensate_moment_groups`, with names relative to
+`Y.c.sgsʲs.:(1)`.
+
+The subdomain groups are the grid-scale groups with the density weighting
+stripped from their names (`specific_tracer_name`), filtered against the fields
+of the first updraft, so a subdomain transports its condensate categories
+exactly as the grid mean does. Returns `()` when prognostic EDMF is not active,
+because the state then carries no `sgsʲs`.
+"""
+sgs_condensate_moment_groups(Y) =
+    _sgs_condensate_moment_groups(Val(hasproperty(Y.c, :sgsʲs)), Y)
+
+"""
+    _sgs_condensate_moment_groups(::Val{has_sgs}, Y)
+
+Filter the specific spelling of `gs_condensate_moment_candidates` against the
+fields of the first updraft, dispatching on whether `Y.c` has an `sgsʲs` field
+so that the empty case is resolved at compile time.
+"""
+_sgs_condensate_moment_groups(::Val{false}, Y) = ()
+_sgs_condensate_moment_groups(::Val{true}, Y) = unrolled_map(
+    group -> (
+        first(group),
+        unrolled_filter(
+            name -> MatrixFields.has_field(Y.c.sgsʲs.:(1), name),
+            last(group),
+        ),
+    ),
+    unrolled_filter(
+        group -> MatrixFields.has_field(Y.c.sgsʲs.:(1), first(group)),
+        unrolled_map(
+            group -> (
+                specific_tracer_name(first(group)),
+                unrolled_map(specific_tracer_name, last(group)),
+            ),
+            gs_condensate_moment_candidates,
+        ),
+    ),
+)
 
 # ============================================================================
 # Condensate phase properties

@@ -35,12 +35,11 @@ Increments:
   - `Yₜ.c.ρq_tot` and `Yₜ.c.ρ`: the total-water flux `F = -ρ K_h ∇ᵥq_tot_eff`,
     applied to both with the same sign, so that diffusing water carries the
     corresponding moist-air mass.
-  - `Yₜ.c.ρq_lcl` and the cloud-ice mass (`ρq_icl`, or the P3 `ρq_ice`): no flux
-    of their own. Each takes a share of the aggregate water tendency, scaled by
-    the clipped ratio `min(q_μ / q_tot_eff, 1)`, and the number density paired
-    with it, `ρn_lcl`, scales with it too, which preserves the mean particle
-    mass. Cloud ice has no paired number density here, so `ρn_ice` is diffused
-    independently.
+  - The suspended condensate masses: no flux of their own. Each takes a share of
+    the aggregate water tendency, scaled by the clipped ratio
+    `min(q_μ / q_tot_eff, 1)`, and every companion moment of the same category
+    (see `condensate_moment_groups`) scales with it too, which preserves the
+    mean particle mass, the rime mass fraction, and the rime density.
   - Rain, snow, and rain number density (`ρq_rai`, `ρq_sno`, `ρn_rai`) are not
     diffused, since they sediment rather than mix.
   - Passive (non-microphysics) grid-mean tracers: divergence of
@@ -130,24 +129,18 @@ function vertical_diffusion_boundary_layer_tendency!(
         @. Yₜ.c.ρe_tot -=
             ᶜdiffdivᵥ(-(ᶠρK * ᶠinterp(ᶜh_eff_plus_Φ) * ᶠgradᵥ(ᶜq_tot_eff)))
 
-        # Distribute ρq_tot_diff to cloud mass (and number) species.
+        # Distribute ρq_tot_diff over the suspended condensate categories.
         ᶜratio = p.scratch.ᶜtemp_scalar_4
-        for (ρq_name, ρn_names) in (
-            (@name(c.ρq_lcl), (@name(c.ρn_lcl),)),
-            (@name(c.ρq_icl), ()),
-            (@name(c.ρq_ice), ()),
-        )
-            MatrixFields.has_field(Y, ρq_name) || continue
-            ᶜρq = MatrixFields.get_field(Y, ρq_name)
-            ᶜρqₜ = MatrixFields.get_field(Yₜ, ρq_name)
+        for (ρq_name, ρχ_names) in condensate_moment_groups(Y)
+            ᶜρq = MatrixFields.get_field(Y.c, ρq_name)
+            ᶜρqₜ = MatrixFields.get_field(Yₜ.c, ρq_name)
             @. ᶜratio =
                 max(FT(0), min(FT(1), specific(ᶜρq, Y.c.ρ) / max(ᶜq_tot_eff, ϵ_FT)))
             @. ᶜρqₜ -= ᶜratio * ᶜρq_tot_diff
-            for ρn_name in ρn_names
-                MatrixFields.has_field(Y, ρn_name) || continue
-                ᶜρn = MatrixFields.get_field(Y, ρn_name)
-                ᶜρnₜ = MatrixFields.get_field(Yₜ, ρn_name)
-                @. ᶜρnₜ -= ᶜratio * max(FT(0), ᶜρn) / max(ᶜρq, ϵ_FT) * ᶜρq_tot_diff
+            for ρχ_name in ρχ_names
+                ᶜρχ = MatrixFields.get_field(Y.c, ρχ_name)
+                ᶜρχₜ = MatrixFields.get_field(Yₜ.c, ρχ_name)
+                @. ᶜρχₜ -= ᶜratio * max(FT(0), ᶜρχ) / max(ᶜρq, ϵ_FT) * ᶜρq_tot_diff
             end
         end
     end
