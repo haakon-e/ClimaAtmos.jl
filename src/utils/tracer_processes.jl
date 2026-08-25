@@ -125,6 +125,9 @@ const sgs_sedimenting_tracer_candidates = (
     @name(q_sno),
     @name(n_lcl),
     @name(n_rai),
+    @name(n_ice),
+    @name(q_rim),
+    @name(b_rim),
 )
 """
     sgs_sedimenting_mass_candidates

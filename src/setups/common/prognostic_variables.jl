@@ -222,6 +222,7 @@ function turbconv_center_variables(
     chemistry_model,
 )
     (; T, q_tot, q_liq, q_ice, q_rai, q_sno, n_liq, n_rai, tke, draft_area) = physical_state
+    (; n_ice, q_rim, b_rim) = physical_state
     ρ = air_density(physical_state, params)
     n = n_mass_flux_subdomains(turbconv_model)
     ρtke = ρ * tke
@@ -237,10 +238,15 @@ function turbconv_center_variables(
             turbconv_model,
         )
     else  # NonEquilibriumMicrophysics2M
+        # P3 ice is a four-moment category, so a subdomain carrying only its mass is
+        # half-registered: the cache above reads `n_ice`, `q_rim` and `b_rim` off each
+        # subdomain to build its P3 state, and a roster without them fails at construction
+        # with `FieldError: type NamedTuple has no field n_ice`.
         sgsʲs = uniform_subdomains(
             (; ρa, mse, q_tot,
                 q_lcl = q_liq, q_ice, q_rai,
                 n_lcl = n_liq, n_rai,
+                n_ice, q_rim, b_rim,
                 chem_sgs...,
             ),
             turbconv_model,

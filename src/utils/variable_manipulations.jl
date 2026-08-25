@@ -53,6 +53,28 @@ function specific(ρaχ, ρa, ρχ, ρ, turbconv_model)
 end
 
 """
+    clamped_subdomain_weight(ρa, χ)
+
+The non-negative weight `max(0, ρa) * max(0, χ)` with which a subdomain enters a
+grid-mean average of a per-subdomain quantity, such as the sedimentation-velocity
+averages of `set_precipitation_velocities!`.
+
+Both factors are clamped separately rather than their product, so a subdomain
+whose `ρa` and `χ` are *both* negative contributes nothing instead of
+contributing the positive product of two nonphysical values.
+
+The weight exists so that the same quantity can be used in an average's
+numerator and in its denominator, which is what makes the average a convex
+combination of the subdomain values and so bounds it between the smallest and the
+largest of them. Weighting the numerator by a signed `ρa * χ` while normalizing
+by a clamped one loses that bound: the quotient can then exceed every subdomain
+value and can invert its sign, while a `denominator > 0` guard still passes,
+because the denominator is genuinely positive and simply does not bound the
+numerator.
+"""
+@inline clamped_subdomain_weight(ρa, χ) = max(zero(ρa), ρa) * max(zero(χ), χ)
+
+"""
     env_relaxation_feedback(ρaʲ, ρa⁰, ρ, turbconv_model)
 
 Return the magnitude of `-∂χ⁰/∂χʲ` for an environment value diagnosed by
@@ -496,6 +518,40 @@ function ρa⁰(ρ, sgsʲs, turbconv_model)
         return ρ
     end
 end
+
+"""
+    floored_subdomain_air_density(thermo_params, T, p, q_tot, q_liq, q_ice, ρ)
+
+The subdomain air density `p / (Rₘ T)`, floored at half the grid-mean density `ρ`
+[kg/m³].
+
+A sliver subdomain (vanishing area fraction) inflates its specific total water
+and condensate above one, which drives the moist gas constant
+`Rₘ = R_d (1 - q_tot) + R_v q_vap` negative and the density with it, while `T`
+and `p` stay healthy. Nothing upstream prevents this: the specific humidities are
+clamped from below only, so `q_tot` has no upper bound.
+
+The floor exists because a negative density is finite and in range, so it
+propagates silently until it reaches a fractional power of the density (the
+Chen 2022 fall-velocity coefficients raise it to `-0.47335`), where it becomes a
+`DomainError` or an `Inf` far from the subdomain state that caused it.
+
+The floor is half the grid-mean density rather than a machine epsilon or a fixed
+constant, so that it bounds the subdomain away from zero by a physically
+meaningful margin. It does not bind on any physical state: a subdomain differs
+from the grid mean only through its own temperature and composition, and neither
+can halve the density. Composition provably cannot, since `Rₘ` is bounded above
+by `R_v` and `R_v / R_d ≈ 1.61 < 2`, and the temperature would have to roughly
+double.
+
+Applied to the two-moment subdomain densities. The one-moment method computes the
+same quantity and is deliberately left bare, because its sedimentation velocities
+are constant and never reach the fractional power this floor protects; the wiring
+test in `test/variable_manipulations_tests.jl` asserts that exclusion, so
+completing the pattern fails loudly rather than quietly.
+"""
+floored_subdomain_air_density(thermo_params, T, p, q_tot, q_liq, q_ice, ρ) =
+    max(TD.air_density(thermo_params, T, p, q_tot, q_liq, q_ice), ρ / 2)
 
 """
     a⁰(sgsʲs, ᶜρʲs, turbconv_model)

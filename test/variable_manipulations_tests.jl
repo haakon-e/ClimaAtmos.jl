@@ -10,7 +10,12 @@ import ClimaAtmos as CA
 import ClimaCore
 import ClimaCore: Fields, Spaces, Geometry
 import ClimaCore.MatrixFields: @name
+import ClimaParams as CP
 using ClimaComms
+
+# Thermodynamics is not a direct dependency of the test environment; reach it
+# through ClimaAtmos, which imports it as `TD` at module scope.
+const TD = CA.TD
 
 include("test_helpers.jl")
 
@@ -202,4 +207,223 @@ end
     # 2 + 2 + 12 = 16
     @test CA.unrolled_dotproduct(t1, t2) == 16.0
 
+end
+
+@testset "clamped_subdomain_weight" begin
+    # Non-negative on every sign combination, with both factors clamped separately.
+    @test CA.clamped_subdomain_weight(2.0, 3.0) == 6.0
+    @test CA.clamped_subdomain_weight(-2.0, 3.0) == 0.0
+    @test CA.clamped_subdomain_weight(2.0, -3.0) == 0.0
+    @test CA.clamped_subdomain_weight(-2.0, -3.0) == 0.0
+    # Clamping the product instead would admit two nonphysical values as a
+    # positive weight, which is what makes clamping the factors separately the
+    # stricter of the two forms.
+    @test max(0.0, (-2.0) * (-3.0)) == 6.0
+
+    @test CA.clamped_subdomain_weight(2.0f0, 3.0f0) === 6.0f0
+    @test CA.clamped_subdomain_weight(-2.0f0, 3.0f0) === 0.0f0
+end
+
+# A subdomain-weighted mean of per-subdomain velocities is bounded between the
+# smallest and the largest of them only when the numerator and the denominator
+# use the same non-negative weight. `set_precipitation_velocities!` builds
+# exactly this mean for each sedimenting species; the two functions below are the
+# convex and the signed-numerator weighting, so the testset carries its own
+# negative control rather than asserting a bound without showing what violates it.
+function convex_average(ρas, χs, vs)
+    num = zero(eltype(vs))
+    den = zero(eltype(vs))
+    for k in eachindex(vs)
+        w = CA.clamped_subdomain_weight(ρas[k], χs[k])
+        num += w * vs[k]
+        den += w
+    end
+    return den > 0 ? num / den : zero(eltype(vs))
+end
+
+function signed_numerator_average(ρas, χs, vs)
+    num = zero(eltype(vs))
+    den = zero(eltype(vs))
+    for k in eachindex(vs)
+        w = ρas[k] * χs[k]
+        num += w * vs[k]
+        den += max(zero(w), w)
+    end
+    return den > 0 ? num / den : zero(eltype(vs))
+end
+
+@testset "subdomain-weighted velocity is bounded by the subdomain velocities" begin
+    # Every subdomain present and physical: the two forms agree, and both are bounded.
+    ρas, χs, vs = (0.6, 0.4), (1e-3, 2e-3), (0.5, 1.5)
+    @test convex_average(ρas, χs, vs) ≈ signed_numerator_average(ρas, χs, vs)
+    @test minimum(vs) <= convex_average(ρas, χs, vs) <= maximum(vs)
+
+    # A negative `ρa` against a positive `χ`: the velocity is finite and positive
+    # while the weight is negative, so nothing cancels. The signed numerator
+    # leaves the subdomain range entirely and inverts the sign; the convex form
+    # stays inside it.
+    ρas, χs, vs = (-1e-3, 1e-8), (1.0, 1.0), (0.005, 0.005)
+    @test minimum(vs) <= convex_average(ρas, χs, vs) <= maximum(vs)
+    @test signed_numerator_average(ρas, χs, vs) < -100
+    @test signed_numerator_average(ρas, χs, vs) < minimum(vs)
+
+    # Equal and opposite weights: the signed numerator cancels to exactly zero
+    # and reports no sedimentation at all for a cell whose condensate is falling,
+    # which a positive-denominator guard cannot see.
+    ρas, χs, vs = (-1.0, 1.0), (1.0, 1.0), (0.005, 0.005)
+    @test signed_numerator_average(ρas, χs, vs) == 0.0
+    @test convex_average(ρas, χs, vs) == 0.005
+
+    # No subdomain carries a positive weight: both forms return exactly zero,
+    # which is correct, because there is no population to sediment.
+    ρas, χs, vs = (-1.0, -2.0), (1.0, 3.0), (0.005, 0.007)
+    @test convex_average(ρas, χs, vs) == 0.0
+
+    # A subnormal denominator at Float32, which the `denominator > 0` guard
+    # admits. Here the convex form is safe but not accurate, and the distinction
+    # is worth asserting: the shared weight is subnormal, so the numerator
+    # `w * v` underflows to zero and the average returns exactly zero for a cell
+    # whose condensate is falling. The convex weighting bounds the result and
+    # does not close this defect; the guard's threshold would, and
+    # `gs_terminal_velocity`'s one-moment counterpart uses `ϵ_numerics` where
+    # this uses `> 0`. That threshold change is deliberately not made here, and
+    # this assertion is what will fail, informatively, when it is.
+    ρas = (-1.0f0, 1.0f-30)
+    χs = (1.0f0, 1.0f-15)
+    vs = (0.005f0, 0.005f0)
+    @test 0 < CA.clamped_subdomain_weight(ρas[2], χs[2]) < floatmin(Float32)
+    @test convex_average(ρas, χs, vs) == 0
+    @test !(minimum(vs) <= signed_numerator_average(ρas, χs, vs) <= maximum(vs))
+
+    # The invariant over arbitrarily signed states, which is the general
+    # statement the cases above illustrate: the convex form never leaves the
+    # subdomain range, whatever the weights do.
+    signed_states = (
+        ((0.3, -0.2), (1e-4, 1e-4)),
+        ((-0.3, 0.2), (1e-4, -1e-4)),
+        ((1e-12, 0.9), (5e-3, 1e-9)),
+        ((-1e-9, -1e-9), (-1.0, 2.0)),
+        ((0.5, 0.5), (0.0, 1e-3)),
+    )
+    for (ρas, χs) in signed_states
+        vs = (0.25, 2.5)
+        w = convex_average(ρas, χs, vs)
+        @test w == 0 || minimum(vs) <= w <= maximum(vs)
+    end
+end
+
+@testset "Subdomain air density floor" begin
+    # The floor exists because a sliver subdomain drives its own air density
+    # negative while temperature and pressure stay healthy. The first block is
+    # the in-file negative control: it evaluates the unfloored density and
+    # asserts that the pathology is real. Without it this testset would only
+    # prove that a symbol exists, which is not the property the floor is for.
+    for FT in (Float32, Float64)
+        thermo_params =
+            TD.Parameters.ThermodynamicsParameters(CP.create_toml_dict(FT))
+
+        p = FT(101325)          # healthy pressure
+        T = FT(300)             # healthy temperature
+        ρ_grid = FT(1.16)       # a representative grid-mean density
+
+        # Negative control: the unfloored density at an inflated subdomain state.
+        # A vanishing area fraction inflates specific total water and condensate
+        # above one. Here q_vap = q_tot - q_liq - q_ice = 0, so Rₘ = R_d (1 - q_tot) < 0.
+        q_tot_bad, q_liq_bad, q_ice_bad = FT(2), FT(2), FT(0)
+        ρ_unfloored =
+            TD.air_density(thermo_params, T, p, q_tot_bad, q_liq_bad, q_ice_bad)
+        @test ρ_unfloored < 0          # the hazard is real, not hypothetical
+        @test isfinite(ρ_unfloored)    # and silent: finite and in range
+        # This one control covers both subdomain sites: the updraft and the
+        # environment call the same helper on the same expression. What proves
+        # that they both route through it is the wiring testset below.
+
+        # The floor turns that state into a usable density.
+        ρ_floored = CA.floored_subdomain_air_density(
+            thermo_params, T, p, q_tot_bad, q_liq_bad, q_ice_bad, ρ_grid,
+        )
+        @test ρ_floored == ρ_grid / 2
+        @test ρ_floored > 0
+
+        # And it is inert on physical subdomain states. A subdomain differs from
+        # the grid mean only through its temperature and composition; across a
+        # generous range of both the floor must never bind, or it would be
+        # silently rewriting ordinary states rather than catching degenerate ones.
+        for T_sub in FT.((250, 275, 300, 320)),
+            q_tot in FT.((0, 0.005, 0.02, 0.04))
+
+            q_liq = q_tot / 2
+            ρ_bare = TD.air_density(thermo_params, T_sub, p, q_tot, q_liq, FT(0))
+            ρ_kept = CA.floored_subdomain_air_density(
+                thermo_params, T_sub, p, q_tot, q_liq, FT(0), ρ_grid,
+            )
+            @test ρ_bare > ρ_grid / 2   # the physical state is far above the floor
+            @test ρ_kept == ρ_bare      # so the helper returns it unchanged
+        end
+
+        # Where the floor starts to bind, measured rather than asserted. The
+        # docstring claims it is only reachable at roughly twice the grid-mean
+        # temperature; pin both sides, so the claim is a property of the code
+        # rather than of the prose.
+        ρ_hot = CA.floored_subdomain_air_density(
+            thermo_params, FT(500), p, FT(0), FT(0), FT(0), ρ_grid,
+        )
+        @test ρ_hot > ρ_grid / 2      # 500 K: still the physical density
+        ρ_absurd = CA.floored_subdomain_air_density(
+            thermo_params, FT(700), p, FT(0), FT(0), FT(0), ρ_grid,
+        )
+        @test ρ_absurd == ρ_grid / 2  # 700 K: the floor has taken over
+
+        # The host floor is the tighter one, so the package floors never engage
+        # behind it. Two packages floor a density downstream of here at 1e-4:
+        # CloudMicrophysics at its tendency entry, and Chen's velocity
+        # coefficients. Both exist because a non-positive density reaches a
+        # fractional power. With the host floor in place neither is reachable
+        # from this path, since ρ/2 is orders above 1e-4 for any atmospheric ρ.
+        @test ρ_grid / 2 > FT(1e-4)
+        @test ρ_floored > FT(1e-4)
+        @test ρ_absurd > FT(1e-4)
+    end
+end
+
+@testset "Subdomain density floor: the sites are wired to the helper" begin
+    # The testset above proves the helper's property. It says nothing about
+    # whether the environment assignment actually calls the helper, and that is
+    # a real gap: a refactor could inline the expression at the call site, leave
+    # every assertion above green, and silently drop the environment floor.
+    #
+    # Asserted from lowered code rather than source text. Lowered code carries no
+    # comments, which is what makes this a code assertion instead of a grep that
+    # a mention in a comment would satisfy.
+    #
+    # The negative half enforces a deliberate asymmetry. The one-moment sibling
+    # computes the same expression and is intentionally not floored, because its
+    # sedimentation velocities are constant and never reach the fractional power
+    # the floor protects. Asserting the absence means anyone completing the
+    # pattern fails here and reads this.
+    uses_helper =
+        m -> occursin(
+            "floored_subdomain_air_density",
+            string(Base.uncompressed_ast(m)),
+        )
+    ms = collect(methods(CA.set_precipitation_velocities!))
+    sig = m -> string(m.sig)
+    m2 = filter(
+        m ->
+            occursin("NonEquilibriumMicrophysics2M", sig(m)) &&
+                occursin("PrognosticEDMFX", sig(m)),
+        ms,
+    )
+    m1 = filter(
+        m ->
+            occursin("NonEquilibriumMicrophysics1M", sig(m)) &&
+                occursin("PrognosticEDMFX", sig(m)),
+        ms,
+    )
+    # Exactly one of each, so a changed method set fails loudly here instead of
+    # making the two assertions below vacuous by matching nothing.
+    @test length(m2) == 1
+    @test length(m1) == 1
+    @test uses_helper(only(m2))    # the two-moment environment density is floored
+    @test !uses_helper(only(m1))   # the one-moment one deliberately is not
 end

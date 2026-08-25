@@ -268,10 +268,14 @@ For each of the `n_prognostic_mass_flux_subdomains(turbconv_model)` updrafts:
     and `specific(Y.c.ρq_tot, Y.c.ρ)`) where `ρa < ϵ_numerics`; otherwise
     `q_tot` is floored at zero and bounded by `ρq_tot / ρa`, which enforces the
     subdomain mass bound `ρaʲ q_totʲ ≤ ρ q_tot`.
-  - Each auto-discovered SGS tracer (microphysics species and passive tracers)
-    is treated like `q_tot`: grid-mean value where `ρa` is negligible, else
-    floored at zero and bounded by `ρχ / ρa`. This block is a no-op for the 0M
-    microphysics model, where the grid-mean `ρχ` fields do not exist.
+  - Each auto-discovered SGS tracer is treated like `q_tot`: grid-mean value
+    where `ρa` is negligible, else floored at zero and bounded by `ρχ / ρa`.
+    The tracer set is `sgs_tracer_names(Y)`, every top-level name in
+    `Y.c.sgsʲs.:(1)` other than `ρa`, `mse` and `q_tot`, so it is whatever the
+    state carries: the one-moment species for a one-moment state, and the
+    two-moment set including `n_ice`, `q_ice`, `q_rim` and `b_rim` for a
+    two-moment state. This block is a no-op for the 0M microphysics model,
+    where the grid-mean `ρχ` fields do not exist.
   - The subdomain condensate masses are finally rescaled by a common factor so
     that their sum does not exceed `q_totʲ`, mirroring the grid-mean
     `enforce_grid_mean_microphysics_constraints!`. That set is filtered by

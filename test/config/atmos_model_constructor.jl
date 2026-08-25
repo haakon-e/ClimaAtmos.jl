@@ -3,6 +3,7 @@ import ClimaComms
 ClimaComms.@import_required_backends
 import ClimaAtmos as CA
 import ClimaAtmos.RRTMGPInterface as RRTMGPI
+import ClimaCore
 using Dates
 
 const FT = Float32
@@ -168,4 +169,38 @@ end
     # Check for keyword argument conflicts
     overlap = intersect(grouped_args, direct_args)
     @test isempty(overlap)
+end
+
+@testset "2M cache fields whose writer does not always run are initialized" begin
+    # Under `PrognosticEDMFX` the grid-mean `ᶜlogλ` and `ᶜmp_tendency` are
+    # allocated and never written, because the per-subdomain methods write the
+    # subdomain fields instead, so their safety rests entirely on the grid-mean
+    # consumers being shadowed by per-subdomain ones.
+    include(joinpath(pkgdir(CA), "test", "test_helpers.jl"))
+    (; cent_space) = get_cartesian_spaces(; FT)
+    Yc = similar(ClimaCore.Fields.coordinate_field(cent_space), FT)
+
+    # The helper itself, on both shapes the call sites use: a scalar and the
+    # two-moment tendency tuple.
+    MP23_NT = @NamedTuple{
+        dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
+        dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
+    }
+    # The sentinel is read from its definition, not written as a literal: a
+    # literal would silently stop matching if `set_p3_logλ!`'s convention moved.
+    sentinel = FT(CA.P3_LOGλ_ABSENT)
+    @test all(==(sentinel), parent(CA.filled_similar(Yc, FT, sentinel)))
+    @test all(iszero, parent(CA.filled_similar(Yc, MP23_NT, 0)))
+    # Shown able to fail: `similar` on the same shapes is what the call sites
+    # used to do, and it carries no such guarantee. Asserting that the helper
+    # differs from `similar` would be flaky, since the memory could happen to
+    # match, so the contract asserted is the helper's own, on every value.
+    @test length(parent(CA.filled_similar(Yc, MP23_NT, 0))) ==
+          length(parent(similar(Yc, MP23_NT)))
+
+    # `precomputed_quantities` needs a full prognostic state, so the coverage
+    # that the two call sites use the helper comes from the config suite rather
+    # than from here; what is asserted here is the helper's contract and the
+    # constant it is called with.
+    @test CA.P3_LOGλ_ABSENT == 2
 end

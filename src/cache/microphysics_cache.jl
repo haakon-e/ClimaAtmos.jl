@@ -354,24 +354,110 @@ function set_precipitation_velocities!(
 
     return nothing
 end
+function set_p3_logλ!(
+    Y,
+    p,
+    ::NonEquilibriumMicrophysics2M,
+    turbconv_model::PrognosticEDMFX,
+)
+    (; ᶜlogλ⁰, ᶜlogλʲs) = p.precomputed
+    cm2p = CAP.microphysics_2m_params(p.params)
+    p3_ice = cm2p.ice
+    n = n_mass_flux_subdomains(turbconv_model)
+
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
+    ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
+    ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
+    ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
+    ᶜstate_p3⁰ = @. lazy(
+        CMP3.state_from_prognostic(
+            p3_ice.scheme,
+            max(0, ᶜq_ice⁰),
+            max(0, ᶜn_ice⁰),
+            max(0, ᶜq_rim⁰),
+            max(0, ᶜb_rim⁰),
+        ),
+    )
+    # Masked on presence, so the shape solve is never called for an absent
+    # population. `eltype(ᶜlogλ⁰)` is hoisted out and interpolated with `$`:
+    # written inline, `@.` would dot every call and turn it into
+    # `eltype.(ᶜlogλ⁰)`, reading the very field this assigns to.
+    ᶜlogλ⁰_absent = eltype(ᶜlogλ⁰)(P3_LOGλ_ABSENT)
+    @. ᶜlogλ⁰ = ifelse(
+        p3_ice_present(max(0, ᶜn_ice⁰)),
+        CMP3.get_distribution_logλ(ᶜstate_p3⁰),
+        $ᶜlogλ⁰_absent,
+    )
+    for j in 1:n
+        ᶜYʲ = Y.c.sgsʲs.:($j)
+        ᶜstate_p3ʲ = @. lazy(
+            CMP3.state_from_prognostic(
+                p3_ice.scheme,
+                max(0, ᶜYʲ.q_ice),
+                max(0, ᶜYʲ.n_ice),
+                max(0, ᶜYʲ.q_rim),
+                max(0, ᶜYʲ.b_rim),
+            ),
+        )
+        ᶜlogλʲ_absent = eltype(ᶜlogλʲs.:($j))(P3_LOGλ_ABSENT)
+        @. ᶜlogλʲs.:($$j) = ifelse(
+            p3_ice_present(max(0, ᶜYʲ.n_ice)),
+            CMP3.get_distribution_logλ(ᶜstate_p3ʲ),
+            $ᶜlogλʲ_absent,
+        )
+    end
+    return nothing
+end
+
+"""
+    _p3_ice_velocity_number_weighted(velocity_params, ρₐ, state, logλ, quad)
+    _p3_ice_velocity_mass_weighted(velocity_params, ρₐ, state, logλ, quad)
+
+Number-weighted and mass-weighted P3 ice terminal velocities [m/s], taking the
+quadrature rule `quad` as a positional argument.
+
+A keyword argument is unavailable inside a broadcast: broadcasting a keyword call
+wraps the function in a closure over `Base.Pairs`, whose keyword names are a
+`Tuple{Symbol}` and therefore not a bitstype, and ClimaCore's `copyto!` kernel
+rejects a broadcast whose function is not a bitstype. `GaussLegendre` holds an
+`Int` and two `SVector`s and is a bitstype, so passing it positionally is enough.
+"""
+@inline _p3_ice_velocity_number_weighted(
+    velocity_params, ρₐ, state, logλ, quad,
+) = CMP3.ice_terminal_velocity_number_weighted(
+    velocity_params, ρₐ, state, logλ; quad,
+)
+@inline _p3_ice_velocity_mass_weighted(velocity_params, ρₐ, state, logλ, quad) =
+    CMP3.ice_terminal_velocity_mass_weighted(
+        velocity_params, ρₐ, state, logλ; quad,
+    )
+
 function set_precipitation_velocities!(
     Y,
     p,
     microphysics_model::NonEquilibriumMicrophysics2M,
     turbconv_model::PrognosticEDMFX,
 )
-    (; ᶜwₗ, ᶜwᵢ, ᶜwᵣ, ᶜwₛ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ) = p.precomputed
+    (; ᶜwₗ, ᶜwᵢ, ᶜwnᵢ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ) = p.precomputed
     (; ᶜΦ) = p.core
-    (; ᶜwₗʲs, ᶜwᵢʲs, ᶜwᵣʲs, ᶜwₛʲs, ᶜwₙₗʲs, ᶜwₙᵣʲs) = p.precomputed
+    (; ᶜwₗʲs, ᶜwᵢʲs, ᶜwnᵢʲs, ᶜwᵣʲs, ᶜwₙₗʲs, ᶜwₙᵣʲs, ᶜlogλʲs) = p.precomputed
+    (; ᶜwnᵢ⁰, ᶜwᵢ⁰, ᶜlogλ⁰) = p.precomputed
     (; ᶜp, ᶜTʲs, ᶜρʲs, ᶜT⁰, ᶜq_tot_nonneg⁰, ᶜq_liq⁰, ᶜq_ice⁰) = p.precomputed
     cmc = CAP.microphysics_cloud_params(p.params)
-    cm1p = CAP.microphysics_1m_params(p.params)
     cm2p = CAP.microphysics_2m_params(p.params)
     thp = CAP.thermodynamics_params(p.params)
     FT = eltype(p.params)
 
     ᶜρ⁰ = @. lazy(
-        TD.air_density(thp, ᶜT⁰, ᶜp, ᶜq_tot_nonneg⁰, ᶜq_liq⁰, ᶜq_ice⁰),
+        floored_subdomain_air_density(
+            thp,
+            ᶜT⁰,
+            ᶜp,
+            ᶜq_tot_nonneg⁰,
+            ᶜq_liq⁰,
+            ᶜq_ice⁰,
+            Y.c.ρ,
+        ),
     )
     ᶜρa⁰ = @. lazy(ρa⁰(Y.c.ρ, Y.c.sgsʲs, turbconv_model))
     n = n_mass_flux_subdomains(turbconv_model)
@@ -386,7 +472,16 @@ function set_precipitation_velocities!(
     ᶜρwₕhₜ = p.scratch.ᶜtemp_scalar_3
 
     # Compute grid-scale sedimentation velocity based on subdomain velocities
-    # assuming grid-scale flux is equal to the  sum of sub-grid-scale fluxes.
+    # assuming grid-scale flux is equal to the sum of sub-grid-scale fluxes.
+    #
+    # Every average below weights the subdomains by `clamped_subdomain_weight`,
+    # the same non-negative weight in the numerator and in `ᶜρχ`, so the result
+    # is a convex combination and is bounded between the smallest and the largest
+    # subdomain velocity. That is the reason the one-moment method above states
+    # for clamping its own weights, and it is why the guard on `ᶜρχ` suffices: a
+    # signed numerator weight over a clamped denominator would leave a positive
+    # denominator that does not bound the numerator, so the quotient could exceed
+    # every subdomain velocity and invert its sign with the guard still passing.
 
     ᶜq_lcl⁰ = ᶜspecific_env_value(@name(q_lcl), Y, p)
     ᶜn_lcl⁰ = ᶜspecific_env_value(@name(n_lcl), Y, p)
@@ -403,8 +498,8 @@ function set_precipitation_velocities!(
         ),
         1,
     )
-    @. ᶜwₙₗ = ᶜρa⁰ * ᶜn_lcl⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜn_lcl⁰)
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜn_lcl⁰)
+    @. ᶜwₙₗ = ᶜρχ * ᶜw⁰
     for j in 1:n
         @. ᶜwₙₗʲs.:($$j) = getindex(
             CM2.cloud_terminal_velocity(
@@ -416,8 +511,15 @@ function set_precipitation_velocities!(
             ),
             1,
         )
-        @. ᶜwₙₗ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).n_lcl * ᶜwₙₗʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).n_lcl)
+        @. ᶜwₙₗ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).n_lcl,
+            ) * ᶜwₙₗʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).n_lcl,
+        )
     end
     @. ᶜwₙₗ = ifelse(ᶜρχ > FT(0), ᶜwₙₗ / ᶜρχ, FT(0))
 
@@ -434,8 +536,8 @@ function set_precipitation_velocities!(
         ),
         2,
     )
-    @. ᶜwₗ = ᶜρa⁰ * ᶜq_lcl⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_lcl⁰)
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜq_lcl⁰)
+    @. ᶜwₗ = ᶜρχ * ᶜw⁰
     for j in 1:n
         @. ᶜwₗʲs.:($$j) = getindex(
             CM2.cloud_terminal_velocity(
@@ -447,39 +549,110 @@ function set_precipitation_velocities!(
             ),
             2,
         )
-        @. ᶜwₗ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_lcl * ᶜwₗʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_lcl)
+        @. ᶜwₗ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).q_lcl,
+            ) * ᶜwₗʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).q_lcl,
+        )
     end
     @. ᶜwₗ = ifelse(ᶜρχ > FT(0), ᶜwₗ / ᶜρχ, FT(0))
     # contribution of env cloud liquid advection to htot advection
     @. ᶜρwₕhₜ = ᶜρa⁰ * ᶜq_lcl⁰ * ᶜw⁰ * (Iₗ(thp, ᶜT⁰) + ᶜΦ)
 
     ###
-    ### Cloud ice
+    ### Ice (P3)
     ###
-    ᶜq_icl⁰ = ᶜspecific_env_value(@name(q_icl), Y, p)
-    # TODO sedimentation of ice is based on the 1M scheme
-    @. ᶜw⁰ = CMNe.terminal_velocity(
-        cmc.ice,
-        cmc.Ch2022.small_ice,
-        ᶜρ⁰,
-        max(zero(Y.c.ρ), ᶜq_icl⁰),
+    # Refresh the P3 slopes `ᶜlogλ⁰`/`ᶜlogλʲs` from the current `Y`, then build
+    # each subdomain's and the environment's P3 state through the regularized
+    # `state_from_prognostic`, which clamps F_rim and ρ_rim and avoids the raw
+    # 0/0 ratios of unrimed ice.
+    p3_ice = cm2p.ice
+    set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
+    ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
+    ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
+    ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
+
+    # Environment P3 state and velocities
+    ᶜstate_p3⁰ = @. lazy(
+        CMP3.state_from_prognostic(
+            p3_ice.scheme,
+            max(0, ᶜq_ice⁰),
+            max(0, ᶜn_ice⁰),
+            max(0, ᶜq_rim⁰),
+            max(0, ᶜb_rim⁰),
+        ),
     )
-    @. ᶜwᵢ = ᶜρa⁰ * ᶜq_icl⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_icl⁰)
+    args⁰ = (p3_ice.terminal_velocity, ᶜρ⁰, ᶜstate_p3⁰, ᶜlogλ⁰, p3_ice.quad)
+    @. ᶜwnᵢ⁰ = _p3_ice_velocity_number_weighted(args⁰...)
+    @. ᶜwᵢ⁰ = _p3_ice_velocity_mass_weighted(args⁰...)
+
+    # Per-subdomain P3 state and velocities
     for j in 1:n
-        @. ᶜwᵢʲs.:($$j) = CMNe.terminal_velocity(
-            cmc.ice,
-            cmc.Ch2022.small_ice,
-            ᶜρʲs.:($$j),
-            max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).q_icl),
+        ᶜYʲ = Y.c.sgsʲs.:($j)
+        ᶜstate_p3ʲ = @. lazy(
+            CMP3.state_from_prognostic(
+                p3_ice.scheme,
+                max(0, ᶜYʲ.q_ice),
+                max(0, ᶜYʲ.n_ice),
+                max(0, ᶜYʲ.q_rim),
+                max(0, ᶜYʲ.b_rim),
+            ),
         )
-        @. ᶜwᵢ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_icl * ᶜwᵢʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_icl)
+        @. ᶜwᵢʲs.:($$j) = _p3_ice_velocity_mass_weighted(
+            p3_ice.terminal_velocity,
+            ᶜρʲs.:($$j),
+            ᶜstate_p3ʲ,
+            ᶜlogλʲs.:($$j),
+            p3_ice.quad,
+        )
+        @. ᶜwnᵢʲs.:($$j) = _p3_ice_velocity_number_weighted(
+            p3_ice.terminal_velocity,
+            ᶜρʲs.:($$j),
+            ᶜstate_p3ʲ,
+            ᶜlogλʲs.:($$j),
+            p3_ice.quad,
+        )
+    end
+
+    # Grid-mean mass-weighted ice velocity: the ρa·q_ice-weighted average
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜq_ice⁰)
+    @. ᶜwᵢ = ᶜρχ * ᶜwᵢ⁰
+    for j in 1:n
+        @. ᶜwᵢ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).q_ice,
+            ) * ᶜwᵢʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).q_ice,
+        )
     end
     @. ᶜwᵢ = ifelse(ᶜρχ > FT(0), ᶜwᵢ / ᶜρχ, FT(0))
+
+    # Grid-mean number-weighted ice velocity: the ρa·n_ice-weighted average
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜn_ice⁰)
+    @. ᶜwnᵢ = ᶜρχ * ᶜwnᵢ⁰
+    for j in 1:n
+        @. ᶜwnᵢ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).n_ice,
+            ) * ᶜwnᵢʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).n_ice,
+        )
+    end
+    @. ᶜwnᵢ = ifelse(ᶜρχ > FT(0), ᶜwnᵢ / ᶜρχ, FT(0))
+
     # contribution of env cloud ice advection to htot advection
-    @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_icl⁰ * ᶜw⁰ * (Iᵢ(thp, ᶜT⁰) + ᶜΦ)
+    @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_ice⁰ * ᶜwᵢ⁰ * (Iᵢ(thp, ᶜT⁰) + ᶜΦ)
 
     ###
     ### Rain (number)
@@ -496,8 +669,8 @@ function set_precipitation_velocities!(
         ),
         1,
     )
-    @. ᶜwₙᵣ = ᶜρa⁰ * ᶜn_rai⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜn_rai⁰)
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜn_rai⁰)
+    @. ᶜwₙᵣ = ᶜρχ * ᶜw⁰
     for j in 1:n
         @. ᶜwₙᵣʲs.:($$j) = getindex(
             CM2.rain_terminal_velocity(
@@ -509,8 +682,15 @@ function set_precipitation_velocities!(
             ),
             1,
         )
-        @. ᶜwₙᵣ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).n_rai * ᶜwₙᵣʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).n_rai)
+        @. ᶜwₙᵣ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).n_rai,
+            ) * ᶜwₙᵣʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).n_rai,
+        )
     end
     @. ᶜwₙᵣ = ifelse(ᶜρχ > FT(0), ᶜwₙᵣ / ᶜρχ, FT(0))
 
@@ -527,8 +707,8 @@ function set_precipitation_velocities!(
         ),
         2,
     )
-    @. ᶜwᵣ = ᶜρa⁰ * ᶜq_rai⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_rai⁰)
+    @. ᶜρχ = clamped_subdomain_weight(ᶜρa⁰, ᶜq_rai⁰)
+    @. ᶜwᵣ = ᶜρχ * ᶜw⁰
     for j in 1:n
         @. ᶜwᵣʲs.:($$j) = getindex(
             CM2.rain_terminal_velocity(
@@ -540,87 +720,45 @@ function set_precipitation_velocities!(
             ),
             2,
         )
-        @. ᶜwᵣ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_rai * ᶜwᵣʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_rai)
+        @. ᶜwᵣ +=
+            clamped_subdomain_weight(
+                Y.c.sgsʲs.:($$j).ρa,
+                Y.c.sgsʲs.:($$j).q_rai,
+            ) * ᶜwᵣʲs.:($$j)
+        @. ᶜρχ += clamped_subdomain_weight(
+            Y.c.sgsʲs.:($$j).ρa,
+            Y.c.sgsʲs.:($$j).q_rai,
+        )
     end
     @. ᶜwᵣ = ifelse(ᶜρχ > FT(0), ᶜwᵣ / ᶜρχ, FT(0))
     # contribution of env rain advection to qtot advection
     @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_rai⁰ * ᶜw⁰ * (Iₗ(thp, ᶜT⁰) + ᶜΦ)
 
-    ###
-    ### Snow
-    ####
-    ᶜq_sno⁰ = ᶜspecific_env_value(@name(q_sno), Y, p)
-    # TODO sedimentation of snow is based on the 1M scheme
-    @. ᶜw⁰ = CM1.terminal_velocity(
-        cm1p.precip.snow,
-        cm1p.terminal_velocity.snow,
-        ᶜρ⁰,
-        max(zero(Y.c.ρ), ᶜq_sno⁰),
-    )
-    @. ᶜwₛ = ᶜρa⁰ * ᶜq_sno⁰ * ᶜw⁰
-    @. ᶜρχ = max(zero(Y.c.ρ), ᶜρa⁰ * ᶜq_sno⁰)
-    for j in 1:n
-        @. ᶜwₛʲs.:($$j) = CM1.terminal_velocity(
-            cm1p.precip.snow,
-            cm1p.terminal_velocity.snow,
-            ᶜρʲs.:($$j),
-            max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).q_sno),
-        )
-        @. ᶜwₛ += Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_sno * ᶜwₛʲs.:($$j)
-        @. ᶜρχ += max(zero(Y.c.ρ), Y.c.sgsʲs.:($$j).ρa * Y.c.sgsʲs.:($$j).q_sno)
-    end
-    @. ᶜwₛ = ifelse(ᶜρχ > FT(0), ᶜwₛ / ᶜρχ, FT(0))
-    # contribution of env snow advection to htot advection
-    @. ᶜρwₕhₜ += ᶜρa⁰ * ᶜq_sno⁰ * ᶜw⁰ * (Iᵢ(thp, ᶜT⁰) + ᶜΦ)
-
     # Add contributions to energy and total water advection
     # TODO do we need to add kinetic energy of subdomains?
     for j in 1:n
         @. ᶜρwₕhₜ +=
-            Y.c.sgsʲs.:($$j).ρa *
-            (
-                ᶜwₗʲs.:($$j) * Y.c.sgsʲs.:($$j).q_lcl * (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
-                ᶜwᵢʲs.:($$j) * Y.c.sgsʲs.:($$j).q_icl * (Iᵢ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
-                ᶜwᵣʲs.:($$j) * Y.c.sgsʲs.:($$j).q_rai * (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
-                ᶜwₛʲs.:($$j) * Y.c.sgsʲs.:($$j).q_sno * (Iᵢ(thp, ᶜTʲs.:($$j)) + ᶜΦ)
+            Y.c.sgsʲs.:($$j).ρa * (
+                ᶜwₗʲs.:($$j) *
+                Y.c.sgsʲs.:($$j).q_lcl *
+                (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
+                ᶜwᵣʲs.:($$j) *
+                Y.c.sgsʲs.:($$j).q_rai *
+                (Iₗ(thp, ᶜTʲs.:($$j)) + ᶜΦ) +
+                ᶜwᵢʲs.:($$j) *
+                Y.c.sgsʲs.:($$j).q_ice *
+                (Iᵢ(thp, ᶜTʲs.:($$j)) + ᶜΦ)
             )
     end
     @. ᶜwₕhₜ = Geometry.WVector(ᶜρwₕhₜ) / Y.c.ρ
 
     @. ᶜwₜqₜ =
         Geometry.WVector(
-            ᶜwₗ * Y.c.ρq_lcl +
-            ᶜwᵢ * Y.c.ρq_icl +
-            ᶜwᵣ * Y.c.ρq_rai +
-            ᶜwₛ * Y.c.ρq_sno,
+            ᶜwₗ * Y.c.ρq_lcl + ᶜwᵢ * Y.c.ρq_ice + ᶜwᵣ * Y.c.ρq_rai,
         ) / Y.c.ρ
 
     return nothing
 end
-"""
-    _p3_ice_velocity_number_weighted(velocity_params, ρₐ, state, logλ, quad)
-    _p3_ice_velocity_mass_weighted(velocity_params, ρₐ, state, logλ, quad)
-
-Compute the number-weighted and mass-weighted P3 ice terminal velocities, taking
-the size-distribution quadrature rule `quad` as a positional argument.
-
-A keyword argument is unavailable here: broadcasting a keyword call wraps the
-function in a closure over `Base.Pairs`, whose keyword names are a
-`Tuple{Symbol}` and therefore not a bitstype, which the ClimaCore `copyto!`
-kernel rejects. `Quadratures.GaussLegendre` itself is a bitstype, so passing it
-positionally is enough.
-"""
-@inline _p3_ice_velocity_number_weighted(
-    velocity_params, ρₐ, state, logλ, quad,
-) = CMP3.ice_terminal_velocity_number_weighted(
-    velocity_params, ρₐ, state, logλ; quad,
-)
-@inline _p3_ice_velocity_mass_weighted(
-    velocity_params, ρₐ, state, logλ, quad,
-) = CMP3.ice_terminal_velocity_mass_weighted(
-    velocity_params, ρₐ, state, logλ; quad,
-)
 
 function set_precipitation_velocities!(
     Y, p, microphysics_model::NonEquilibriumMicrophysics2M, turbconv_model,
@@ -1053,66 +1191,61 @@ function set_microphysics_tendency_cache!(
     Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     # When the substep callback owns the fill, skip the per-stage fill so the
-    # explicit microphysics forcing stays constant across the step's RK
-    # stages. See `microphysics_substep_callback!`.
+    # explicit microphysics forcing stays constant across the step's RK stages.
     p.atmos.microphysics_substep_callback && return nothing
     return _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
 end
+
+"""
+    _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
+
+Fill the per-subdomain and environment two-moment microphysics tendency caches
+`ᶜmp_tendencyʲs` and `ᶜmp_tendency⁰`. Returns `nothing`.
+
+Each subdomain is evaluated through the model's averaging mode, the same one the
+grid-mean fill uses, so substepping and the mode's saturation adjustment and
+positivity floor apply in every subdomain rather than in the grid mean alone.
+"""
 function _fill_2m_tendency_cache_edmf!(
-    Y, p, ::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     (; dt) = p
+    # Single host-side access of the abstract averaging-mode field; the
+    # broadcasts below specialize on the concrete mode (function barrier).
+    mode = mp2m.tendency_mode
     thp = CAP.thermodynamics_params(p.params)
-    cm1p = CAP.microphysics_1m_params(p.params)
     cm2p = CAP.microphysics_2m_params(p.params)
-    acp = CAP.microphysics_cloud_params(p.params).activation
-    pap = p.params.prescribed_aerosol_params
 
     n = n_mass_flux_subdomains(tm)
 
     (; ᶜρʲs, ᶜTʲs, ᶜuʲs, ᶜq_tot_nonnegʲs) = p.precomputed
     (; ᶜu⁰, ᶜT⁰, ᶜp, ᶜq_tot_nonneg⁰, ᶜq_liq⁰, ᶜq_ice⁰) = p.precomputed
-    (; ᶜwₗʲs, ᶜwᵢʲs, ᶜwᵣʲs, ᶜwₛʲs, ᶜwₙₗʲs, ᶜwₙᵣʲs) = p.precomputed
-    (; ᶜmp_tendency⁰, ᶜmp_tendencyʲs) = p.precomputed
-
-    # Get prescribed aerosol concentrations
-    seasalt_num = p.scratch.ᶜtemp_scalar_3
-    seasalt_mean_radius = p.scratch.ᶜtemp_scalar_4
-    sulfate_num = p.scratch.ᶜtemp_scalar_5
-    if hasproperty(p, :tracers) &&
-       hasproperty(p.tracers, :prescribed_aerosols_field)
-        compute_prescribed_aerosol_properties!(
-            seasalt_num, seasalt_mean_radius, sulfate_num,
-            p.tracers.prescribed_aerosols_field, pap,
-        )
-    else
-        @. seasalt_num = 0
-        @. seasalt_mean_radius = 0
-        @. sulfate_num = 0
-    end
+    (; ᶜmp_tendency⁰, ᶜmp_tendencyʲs, ᶜlogλʲs, ᶜlogλ⁰) = p.precomputed
 
     ### Updraft contribution
+    #
+    # OPEN QUESTION: droplet activation runs inside the substep, once per
+    # subdomain, on that subdomain's own state and its own vertical velocity.
+    # Whether activation should instead evaluate on the grid-mean state in an
+    # EDMF configuration is a physics question this code does not answer; it
+    # keeps the per-subdomain evaluation the host-side source had.
     for j in 1:n
-        # Microphysics
-        compute_2m_precipitation_tendencies!(
-            ᶜmp_tendencyʲs.:($j), ᶜρʲs.:($j), ᶜq_tot_nonnegʲs.:($j),
-            Y.c.sgsʲs.:($j).q_lcl, Y.c.sgsʲs.:($j).n_lcl,
-            Y.c.sgsʲs.:($j).q_rai, Y.c.sgsʲs.:($j).n_rai,
-            ᶜTʲs.:($j), dt, cm2p, thp,
-            p.atmos.microphysics_tendency_timestepping,
-        )
-        #ᶜmp_tendencyʲs.:($j).dq_ice_dt = 0
-        #ᶜmp_tendencyʲs.:($j).dq_rim_dt = 0
-        #ᶜmp_tendencyʲs.:($j).db_rim_dt = 0
-        # Aerosol activation
-        ᶜwʲ = @. lazy(max(0, w_component(Geometry.WVector(ᶜuʲs.:($$j)))))
-        @. ᶜmp_tendencyʲs.:($$j).dn_lcl_dt += aerosol_activation_sources(
-            acp, seasalt_num, seasalt_mean_radius, sulfate_num,
-            ᶜq_tot_nonnegʲs.:($$j),
-            Y.c.sgsʲs.:($$j).q_lcl + Y.c.sgsʲs.:($$j).q_rai,
-            Y.c.sgsʲs.:($$j).q_icl,
-            Y.c.sgsʲs.:($$j).n_lcl + Y.c.sgsʲs.:($$j).n_rai,
-            ᶜρʲs.:($$j), ᶜwʲ, cm2p, thp, ᶜTʲs.:($$j), ᶜp, dt, (pap,),
+        ᶜ∂mp_∂tʲ = ᶜmp_tendencyʲs.:($j)
+        ᶜYʲ = Y.c.sgsʲs.:($j)
+        # `ᶜuʲs` is a covariant vector; droplet activation needs the physical
+        # vertical velocity.
+        ᶜwʲ = @. lazy(w_component(Geometry.WVector(ᶜuʲs.:($$j))))
+        # Through the same selection the grid-mean fill uses: the march returns a
+        # fixed-shape carrier with two fields this cache does not apply, and assigning
+        # it whole into the cache's element type is a conversion that has no method.
+        @. ᶜ∂mp_∂tʲ = _select_2mp3_tendency(
+            BMT.bulk_microphysics_tendencies(
+                mode, BMT.Microphysics2Moment(), cm2p, thp,
+                ᶜρʲs.:($$j), ᶜTʲs.:($$j), ᶜq_tot_nonnegʲs.:($$j),
+                ᶜYʲ.q_lcl, ᶜYʲ.n_lcl, ᶜYʲ.q_rai, ᶜYʲ.n_rai,
+                ᶜYʲ.q_ice, ᶜYʲ.n_ice, ᶜYʲ.q_rim, ᶜYʲ.b_rim,
+                ᶜlogλʲs.:($$j), dt, mp2m.n_substeps, ᶜwʲ, ᶜp,
+            ),
         )
     end
 
@@ -1121,34 +1254,24 @@ function _fill_2m_tendency_cache_edmf!(
     ᶜn_rai⁰ = ᶜspecific_env_value(@name(n_rai), Y, p)
     ᶜq_lcl⁰ = ᶜspecific_env_value(@name(q_lcl), Y, p)
     ᶜq_rai⁰ = ᶜspecific_env_value(@name(q_rai), Y, p)
-    ᶜq_icl⁰ = ᶜspecific_env_value(@name(q_icl), Y, p)
-    ᶜq_sno⁰ = ᶜspecific_env_value(@name(q_sno), Y, p)
+    ᶜq_ice⁰ = ᶜspecific_env_value(@name(q_ice), Y, p)
+    ᶜn_ice⁰ = ᶜspecific_env_value(@name(n_ice), Y, p)
+    ᶜq_rim⁰ = ᶜspecific_env_value(@name(q_rim), Y, p)
+    ᶜb_rim⁰ = ᶜspecific_env_value(@name(b_rim), Y, p)
     ᶜρ⁰ = @. lazy(
         TD.air_density(thp, ᶜT⁰, ᶜp, ᶜq_tot_nonneg⁰, ᶜq_liq⁰, ᶜq_ice⁰),
     )
 
     # Environment mean or quadrature sum over the SGS fluctuations
     # TODO - looks like only mean version is implemented now
-    SG_quad = something(p.atmos.sgs_quadrature, GridMeanSGS())
-    @. ᶜmp_tendency⁰ = microphysics_tendencies_quadrature_2m(
-        SG_quad, cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
-        ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
-    )
-    # Apply the limiter
-    apply_2m_tendency_limits!(
-        ᶜmp_tendency⁰, p.atmos.microphysics_tendency_timestepping,
-        ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰, dt,
-    )
-    #@. ᶜmp_tendency⁰.dq_ice_dt = 0
-    #@. ᶜmp_tendency⁰.dq_sno_dt = 0
-    # Aerosol activation
-    # TODO - make it part of BMT
-    # TODO - should be included in limiting
     ᶜw⁰ = @. lazy(w_component(Geometry.WVector(ᶜu⁰)))
-    @. ᶜmp_tendency⁰.dn_lcl_dt += aerosol_activation_sources(
-        acp, seasalt_num, seasalt_mean_radius, sulfate_num, ᶜq_tot_nonneg⁰,
-        ᶜq_lcl⁰ + ᶜq_rai⁰, ᶜq_icl⁰ + ᶜq_sno⁰, ᶜn_lcl⁰ + ᶜn_rai⁰,
-        ᶜρ⁰, ᶜw⁰, cm2p, thp, ᶜT⁰, ᶜp, dt, (pap,),
+    @. ᶜmp_tendency⁰ = _select_2mp3_tendency(
+        BMT.bulk_microphysics_tendencies(
+            mode, BMT.Microphysics2Moment(), cm2p, thp, ᶜρ⁰, ᶜT⁰, ᶜq_tot_nonneg⁰,
+            ᶜq_lcl⁰, ᶜn_lcl⁰, ᶜq_rai⁰, ᶜn_rai⁰,
+            ᶜq_ice⁰, ᶜn_ice⁰, ᶜq_rim⁰, ᶜb_rim⁰, ᶜlogλ⁰,
+            dt, mp2m.n_substeps, ᶜw⁰, ᶜp,
+        ),
     )
     return nothing
 end

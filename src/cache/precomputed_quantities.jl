@@ -145,10 +145,13 @@ end
 run in every configuration.
 
 `similar` leaves memory uninitialized, which is correct for a field that
-something always fills before anything reads it. A field written only on some
-dispatch paths is not in that position, and its safety would then rest entirely
-on the unwritten grid-mean consumers being shadowed by per-subdomain ones. An
-initial value costs one fill at setup and removes that dependence.
+something always fills before anything reads it. Two of the two-moment fields are
+not in that position: under `PrognosticEDMFX` the grid-mean `ᶜlogλ` and
+`ᶜmp_tendency` are allocated but never written, because the per-subdomain methods
+of `set_p3_logλ!` and of the microphysics cache fill write the subdomain fields
+instead. Their safety then rests entirely on the grid-mean consumers being
+shadowed by per-subdomain ones. An initial value costs one fill at setup and
+removes that dependence on dispatch alone.
 """
 function filled_similar(Y_c, ::Type{T}, value) where {T}
     f = similar(Y_c, T)
@@ -301,14 +304,12 @@ function precomputed_quantities(Y, atmos)
         dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
         dq_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
     }
-    # The grid-mean 2-moment + P3 tendency, with the ice number tendency
-    # `dn_ice_dt` that `MP23_NT` lacks: the per-subdomain EDMF fill still
-    # evaluates the warm-rain-only entry point (P3 ice is not yet carried per
-    # subdomain, so its ice tendencies are the `MP23_NT` shape's fixed zeros)
-    # while the grid-mean fill evaluates the full 2M+P3 substep march, whose
-    # carrier has an ice number slot alongside ice mass, rime mass, and rime
-    # volume. Kept as its own type rather than widening `MP23_NT` so the EDMF
-    # cache stays exactly the shape its fill produces.
+    # The 2-moment + P3 tendency, with the ice number tendency `dn_ice_dt` that
+    # `MP23_NT` lacks. Every fill that evaluates the full 2M+P3 substep march uses
+    # this shape: the grid mean, and since P3 ice is carried per subdomain, the
+    # subdomains and the environment too. `MP23_NT` remains the shape of the
+    # two-moment scheme without P3 ice, which is what the one-moment and
+    # zero-moment paths beside it need.
     MP2MP3_NT = @NamedTuple{
         dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
         dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
@@ -337,16 +338,41 @@ function precomputed_quantities(Y, atmos)
             ᶜwᵣ = similar(Y.c, FT),
             ᶜwₙₗ = similar(Y.c, FT),
             ᶜwₙᵣ = similar(Y.c, FT),
-            ᶜmp_tendency = similar(Y.c, MP2MP3_NT),
-            # ice quantities (P3)
-            ᶜwnᵢ = similar(Y.c, FT),
-            # Filled with the absent sentinel rather than left uninitialized,
-            # and with the same constant `set_p3_logλ!` writes where the ice
-            # pair is absent rather than a literal that could drift from it.
-            # Inside `[logλ_min, logλ_max]`, so a consumer that clamps stays
-            # valid.
-            ᶜlogλ = filled_similar(Y.c, FT, FT(P3_LOGλ_ABSENT)),
+            # Zeroed, not `similar`: under `PrognosticEDMFX` this grid-mean
+            # cache is never written (the per-subdomain fill writes
+            # `ᶜmp_tendencyʲs`/`ᶜmp_tendency⁰` instead), and zero is the correct
+            # neutral for a held tendency. See `filled_similar` above.
+            ᶜmp_tendency = filled_similar(Y.c, MP23_NT, 0),
         )
+        # Add additional quantities for 2M + P3
+        if atmos.microphysics_model isa NonEquilibriumMicrophysics2M
+            precipitation_quantities = (;
+                # liquid quantities (2M warm rain)
+                precipitation_quantities...,
+                # The grid-mean fill evaluates the full 2M+P3 substep march, whose
+                # carrier holds the ice NUMBER tendency alongside ice mass, rime mass
+                # and rime volume. Widen the grid-mean cache back to `MP2MP3_NT` here,
+                # after the shared narrower `MP23_NT` above, so the per-subdomain caches
+                # this unit adds keep exactly the shape their own fill produces. Without
+                # it the grid-mean fill writes an eight-field carrier into a seven-field
+                # slot and no two-moment configuration constructs at all.
+                ᶜmp_tendency = filled_similar(Y.c, MP2MP3_NT, 0),
+                # ice quantities (P3)
+                ᶜwnᵢ = similar(Y.c, FT),
+                # Filled with the ABSENT sentinel for the same reason, and with
+                # the same constant `set_p3_logλ!` writes where the ice pair is
+                # absent rather than a literal that could drift from it. It is
+                # inside `[logλ_min, logλ_max]`, so a consumer that clamps stays
+                # valid.
+                ᶜlogλ = filled_similar(Y.c, FT, FT(P3_LOGλ_ABSENT)),
+                ᶜScoll = similar(Y.c,
+                    @NamedTuple{
+                        ∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT,
+                        ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT,
+                    }
+                ),
+            )
+        end
     else
         precipitation_quantities = (;)
     end
@@ -376,18 +402,23 @@ function precomputed_quantities(Y, atmos)
         end
     elseif atmos.microphysics_model isa NonEquilibriumMicrophysics2M
         precipitation_sgs_quantities = (;
-            ᶜmp_tendencyʲs = similar(Y.c, NTuple{n, MP23_NT}),
+            ᶜmp_tendencyʲs = similar(Y.c, NTuple{n, MP2MP3_NT}),
             ᶜwₗʲs = similar(Y.c, NTuple{n, FT}),
             ᶜwᵢʲs = similar(Y.c, NTuple{n, FT}),
+            ᶜwnᵢʲs = similar(Y.c, NTuple{n, FT}),  # number-weighted P3 ice vel
             ᶜwᵣʲs = similar(Y.c, NTuple{n, FT}),
             ᶜwₛʲs = similar(Y.c, NTuple{n, FT}),
             ᶜwₙₗʲs = similar(Y.c, NTuple{n, FT}),
             ᶜwₙᵣʲs = similar(Y.c, NTuple{n, FT}),
+            ᶜlogλʲs = similar(Y.c, NTuple{n, FT}),  # per-subdomain P3 logλ
         )
         if atmos.turbconv_model isa PrognosticEDMFX
             precipitation_sgs_quantities = (;
                 precipitation_sgs_quantities...,
-                ᶜmp_tendency⁰ = similar(Y.c, MP23_NT),
+                ᶜmp_tendency⁰ = similar(Y.c, MP2MP3_NT),
+                ᶜwnᵢ⁰ = similar(Y.c, FT),   # env number-weighted P3 ice vel
+                ᶜwᵢ⁰ = similar(Y.c, FT),    # env mass-weighted P3 ice vel
+                ᶜlogλ⁰ = similar(Y.c, FT),  # env P3 logλ
             )
         end
     else
