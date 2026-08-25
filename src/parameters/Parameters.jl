@@ -32,6 +32,7 @@ import Insolation.Parameters as IP
 import Thermodynamics as TD
 import CloudMicrophysics as CM
 import SurfaceFluxes as SF
+import Adapt
 
 """
     AbstractClimaAtmosParameters
@@ -569,6 +570,14 @@ Base.@kwdef struct ClimaAtmosParameters{
     fixed_rain_terminal_velocity::FT
     fixed_snow_terminal_velocity::FT
 end
+
+# The P3 lookup-table carrier reached as `microphysics_2m_params.ice.quad` holds device
+# arrays, and it reaches a kernel inside this struct rather than as a broadcast argument of
+# its own, captured by closures at many call sites. `Adapt` returns a struct with no rule
+# unchanged and does not visit its interior, so every layer on the way to the carrier needs
+# one; `Microphysics2MParams` and `P3IceParams` carry theirs in `CloudMicrophysics`. Adapting
+# a value with no rule of its own is the identity, so this is free for every other field.
+Adapt.@adapt_structure ClimaAtmosParameters
 
 Base.eltype(::ClimaAtmosParameters{FT}) where {FT} = FT
 

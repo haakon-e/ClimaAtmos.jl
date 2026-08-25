@@ -7,7 +7,7 @@ import Logging, NVTX
 
 Translate a configuration into a typed `ClimaAtmosParameters`.
 
-The microphysics model, the 1-moment process options, and the gravity-wave toggles are
+The microphysics model, its process/mode options, and the gravity-wave toggles are
 resolved from the config first, so the underlying constructor only loads the parameter
 sets that the run will actually use.
 """
@@ -16,6 +16,7 @@ function ClimaAtmosParameters(config::AtmosConfig)
     return ClimaAtmosParameters(
         config.toml_dict;
         microphysics_model = get_microphysics_model(pa),
+        microphysics_options = get_microphysics_options(pa, config.toml_dict, config.comms_ctx),
         has_non_orographic_gw = get(pa, "non_orographic_gravity_wave", false) != false,
         has_orographic_gw =
         !isnothing(get(pa, "orographic_gravity_wave", nothing)),

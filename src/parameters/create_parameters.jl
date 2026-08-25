@@ -12,6 +12,7 @@ import StaticArrays as SA
     ClimaAtmosParameters(
         toml_dict;
         microphysics_model = nothing,
+        microphysics_options = (;),
         has_non_orographic_gw = false,
         has_orographic_gw = false,
         has_beres_source = false,
@@ -41,6 +42,10 @@ set is loaded only when its flag is `true`. Passing `microphysics_model = nothin
 
   - `microphysics_model = nothing`: Microphysics model; selects which
     microphysics parameter sets to keep. `nothing` keeps all of them.
+  - `microphysics_options = (;)`: Extra keyword arguments forwarded to whichever
+    microphysics parameter constructor `microphysics_model` selects:
+    `CloudMicrophysics.Parameters.Microphysics1MParams` for the 1-moment scheme, or
+    `microphys_2m_parameters` for the 2-moment scheme, which always carries P3 ice.
   - `has_non_orographic_gw = false`: Load the non-orographic gravity-wave
     parameters.
   - `has_orographic_gw = false`: Load the orographic gravity-wave parameters.
@@ -63,6 +68,7 @@ ClimaAtmosParameters(::Type{FT}; kwargs...) where {FT <: AbstractFloat} =
 function ClimaAtmosParameters(
     toml_dict::TD;
     microphysics_model = nothing,
+    microphysics_options = (;),
     has_non_orographic_gw::Bool = false,
     has_orographic_gw::Bool = false,
     has_beres_source::Bool = false,
@@ -95,11 +101,18 @@ function ClimaAtmosParameters(
     MPC = typeof(microphysics_cloud_params)
 
     microphysics_0m_params = CM.Parameters.Microphysics0MParams(toml_dict)
+    # The 1-moment and the 2-moment (always P3-ice) schemes are mutually exclusive in a run,
+    # so the single `microphysics_options` vehicle is shaped for whichever one
+    # `microphysics_model` selects; the other constructor gets none. The per-process variants
+    # the model itself carries are forwarded beside it.
+    is_2m = microphysics_model isa NonEquilibriumMicrophysics2M
     microphysics_1m_params = microphys_1m_parameters(
         toml_dict;
         microphysics_1m_options(microphysics_model)...,
+        (is_2m ? (;) : microphysics_options)...,
     )
-    microphysics_2m_params = microphys_2m_parameters(toml_dict)
+    microphysics_2m_params =
+        microphys_2m_parameters(toml_dict; (is_2m ? microphysics_options : (;))...)
 
     # When a microphysics model is supplied, only keep the parameter sets it
     # actually uses; nullify the rest to save memory.
@@ -293,19 +306,24 @@ microphys_1m_parameters(
     CM.Parameters.Microphysics1MParams(toml_dict; options_kwargs...)
 
 """
-    microphys_2m_parameters(FT)
-    microphys_2m_parameters(toml_dict)
+    microphys_2m_parameters(FT; options_kwargs...)
+    microphys_2m_parameters(toml_dict; options_kwargs...)
 
 Build the `CloudMicrophysics` 2-moment parameter set.
 
-The two-moment scheme always carries P3 ice, so this set includes the ice
-parameters; there is no ice-free variant.
-"""
-microphys_2m_parameters(::Type{FT}) where {FT <: AbstractFloat} =
-    microphys_2m_parameters(CP.create_toml_dict(FT))
+The two-moment scheme always carries P3 ice, so this set includes it.
 
-function microphys_2m_parameters(toml_dict::CP.ParamDict)
-    CM.Parameters.Microphysics2MParams(toml_dict; with_ice = true)
+`options_kwargs` is forwarded to `Microphysics2MParams`; currently this carries `quad`, the
+P3 lookup-table mode built by [`p3_lut_options`](@ref).
+"""
+microphys_2m_parameters(
+    ::Type{FT};
+    options_kwargs...,
+) where {FT <: AbstractFloat} =
+    microphys_2m_parameters(CP.create_toml_dict(FT); options_kwargs...)
+
+function microphys_2m_parameters(toml_dict::CP.ParamDict; options_kwargs...)
+    CM.Parameters.Microphysics2MParams(toml_dict; with_ice = true, options_kwargs...)
 end
 
 
@@ -689,4 +707,120 @@ function BeresSourceParameters(toml_dict::CP.ParamDict, overrides = NamedTuple()
     parameters = merge(parameters, overrides)
     FT = CP.float_type(toml_dict)
     CAP.BeresSourceParameters{FT}(; parameters...)
+end
+
+"""
+    p3_lut_options(toml_dict; mode = :off, device = ClimaComms.CPUSingleThreaded())
+
+The P3 lookup-table mode, expressed as the `microphysics_options` a driver forwards to
+[`ClimaAtmosParameters`](@ref). `:off` returns `(;)` and changes nothing; `:selfcol`
+tabulates ice self-collection alone; `:all` tabulates the four outputs the mode currently
+carries.
+
+The tables are generated from the scheme and velocity parameters, which live inside the
+parameter object a host is building, so the carrier cannot be an argument to the
+constructor that builds its own generator. This constructs the parameters twice: once with
+whatever rule the TOML implies, to generate the tables from it, and once more with the
+carrier passed as `quad`.
+
+```julia
+mp = microphys_2m_parameters(toml_dict)
+ice = mp.ice
+carrier = p3_lut_carrier(ice.scheme, ice.terminal_velocity, mp.warm_rain.air_properties, grid; quad = ice.quad)
+p = ClimaAtmosParameters(toml_dict; microphysics_model = NonEquilibriumMicrophysics2M(), microphysics_options = (; quad = carrier))
+```
+
+The tables are left as live device arrays and converted at launch: `device` chooses only the
+array type they are allocated in, and the kernel-side conversion is `Adapt`'s, performed by
+the launch machinery, which owns the arrays' lifetimes for as long as a kernel refers to
+them. That is what the `Adapt.@adapt_structure` declaration on `ClimaAtmosParameters`,
+`Microphysics2MParams`, and `P3IceParams` is for: adaptation halts at the first struct
+without a rule, so every layer between the top-level parameters and the carrier needs one.
+
+Converting to a device-side reference here instead, and holding that past the launch that
+uses it, reads freed memory rather than throwing: a table stores a logarithm, so a stale
+reference reads zeros, and every lookup returns `exp10(0) = 1`, a finite and plausible but
+wrong answer. Adapting at launch, not at construction, removes that failure class.
+"""
+function p3_lut_options(toml_dict; mode::Symbol = :off,
+                        device = ClimaComms.CPUSingleThreaded())
+    if mode === :off
+        # Announced in both states: an announce that prints only when the mode is on leaves
+        # a silently-off mode indistinguishable from a correctly-off one.
+        _announce_p3_quadrature(microphys_2m_parameters(toml_dict).ice.quad, mode)
+        return (;)
+    end
+    outputs = if mode === :selfcol
+        (:selfcol,)
+    elseif mode === :all
+        (:selfcol, :vent, :vel_n, :vel_m)
+    else
+        error("unknown P3 lookup-table mode $mode; expected :off, :selfcol or :all")
+    end
+    FT = CP.float_type(toml_dict)
+    P3 = CM.P3Scheme
+    # The first construction, with whatever rule the TOML implies. Its `quad` also generates
+    # the tables, so the mode inherits production's own quadrature as its generator.
+    mp = microphys_2m_parameters(toml_dict)
+    ice = mp.ice
+    # The ρ_rim axis is the scheme's own bounds; the x̄/ρₐ ranges are the accuracy gate's
+    # measured population reach, not values to reconstruct from memory at each call site.
+    ρb = P3.rime_density_bounds(ice.scheme)
+    grid = P3.IceKernelTableGrid(;
+        logx̄_lo = FT(log10(1e-14)), logx̄_hi = FT(log10(1e-3)),
+        ρ_rim_lo = FT(ρb[1]), ρ_rim_hi = FT(ρb[2]),
+        logρₐ_lo = FT(log10(0.05)), logρₐ_hi = FT(log10(1.35)),
+    )
+    carrier = P3.p3_lut_carrier(
+        ice.scheme, ice.terminal_velocity, mp.warm_rain.air_properties, grid;
+        quad = ice.quad, outputs,
+    )
+    q = _p3_lut_to_device(carrier, ClimaComms.array_type(device))
+    _announce_p3_quadrature(q, mode)
+    return (; quad = q)
+end
+
+"""
+    _p3_lut_to_device(carrier, to_device)
+
+Rebuild each table present in `carrier` around the device's own array type, leaving the
+carrier's rule and its absent (`nothing`) slots alone.
+
+The arrays stay live here: no kernel-side reference is taken, because the conversion into a
+kernel is `Adapt`'s, performed at launch by machinery that holds the arrays for as long as
+it needs them.
+"""
+function _p3_lut_to_device(carrier, to_device)
+    P3 = CM.P3Scheme
+    move(::Nothing) = nothing
+    move(t) =
+        P3.IceKernelTable(to_device(t.logI), t.logx̄_lo, t.logx̄_hi, t.F_rim_lo,
+                          t.F_rim_hi, t.ρ_rim_lo, t.ρ_rim_hi, t.logρₐ_lo, t.logρₐ_hi)
+    return P3.P3TabulatedQuadrature(carrier.rule; selfcol = move(carrier.selfcol),
+                                    vent = move(carrier.vent), vel_n = move(carrier.vel_n),
+                                    vel_m = move(carrier.vel_m))
+end
+
+"""
+    _announce_p3_quadrature(quad, mode)
+
+Log, at initialization and from the constructed object, which P3 quadrature is in force.
+
+Reads back from what was built, rather than echoing the config: a value read back out of
+the constructed object cannot report a mode that failed to take.
+"""
+function _announce_p3_quadrature(quad, mode)
+    P3 = CM.P3Scheme
+    if quad isa P3.P3TabulatedQuadrature
+        present = filter(!isnothing,
+                         (quad.selfcol === nothing ? nothing : :selfcol,
+                          quad.vent === nothing ? nothing : :vent,
+                          quad.vel_n === nothing ? nothing : :vel_n,
+                          quad.vel_m === nothing ? nothing : :vel_m))
+        n = quad.selfcol === nothing ? 0 : length(quad.selfcol.logI)
+        @info "P3 quadrature: tabulated" mode tables = present entries = n rule = nameof(typeof(quad.rule)) order = quad.rule.n
+    else
+        @info "P3 quadrature: rule (no tables)" mode rule = nameof(typeof(quad)) order = quad.n
+    end
+    return nothing
 end

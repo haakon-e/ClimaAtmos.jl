@@ -1,6 +1,7 @@
 using Flux
 import JLD2
 import CloudMicrophysics as CM
+import ClimaComms
 
 """
     get_microphysics_model(parsed_args, params = nothing)
@@ -187,6 +188,50 @@ function get_microphysics_1m_options(parsed_args)
         cloud_ice_snow_accretion,
         rain_snow_accretion,
     )
+end
+
+"""
+    get_microphysics_options(parsed_args, toml_dict, comms_ctx)
+
+Parse the config into the `microphysics_options` keyword argument that
+[`ClimaAtmosParameters`](@ref) forwards to whichever microphysics parameter constructor the
+selected `microphysics_model` uses.
+
+The 1-moment and the 2-moment-with-P3-ice schemes are mutually exclusive in a run, so one
+vehicle serves both: a `"1M"` run's options are the process closures from
+[`get_microphysics_1m_options`](@ref); a `"2M"` run's options are the P3 lookup-table mode
+from [`get_microphysics_2m_p3_options`](@ref). Any other model gets `(;)`, matching the
+parameter set it discards.
+"""
+function get_microphysics_options(parsed_args, toml_dict, comms_ctx)
+    model_name = parsed_args["microphysics_model"]
+    if model_name == "1M"
+        get_microphysics_1m_options(parsed_args)
+    elseif model_name == "2M"
+        get_microphysics_2m_p3_options(parsed_args, toml_dict, comms_ctx)
+    else
+        (;)
+    end
+end
+
+"""
+    get_microphysics_2m_p3_options(parsed_args, toml_dict, comms_ctx)
+
+Parse the YAML config keys for the 2-moment-with-P3-ice scheme into a `NamedTuple` of
+keyword arguments for `microphys_2m_parameters`.
+
+Currently this carries only the P3 lookup-table mode. `p3_lut_mode` takes `"off"` (the
+default, and production's own quadrature), `"selfcol"`, or `"all"`.
+
+The device policy is derived from the comms context rather than supplied by the driver: the
+tables must be device-resident before they reach a kernel, and an omitted driver-supplied
+policy would leave them host-resident with the mode silently off and nothing in the output
+saying so. `ClimaComms.array_type` is ClimaAtmos's established idiom for this.
+"""
+function get_microphysics_2m_p3_options(parsed_args, toml_dict, comms_ctx)
+    mode = Symbol(get(parsed_args, "p3_lut_mode", "off"))
+    mode === :off && return p3_lut_options(toml_dict; mode)
+    return p3_lut_options(toml_dict; mode, device = ClimaComms.device(comms_ctx))
 end
 
 """

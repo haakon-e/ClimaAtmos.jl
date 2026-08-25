@@ -224,6 +224,9 @@ dt_save_state_to_disk:
 microphysics_model:
   help: "Microphysics model [`dry` (default), `0M`, `1M`, `2M`]"
   value: "dry"
+p3_lut_mode:
+  help: "P3 lookup-table mode: `off` (default, production's quadrature), `selfcol`, or `all`"
+  value: "off"
 divergence_damping_factor:
   help: "Divergence damping factor"
   value: 5.0
