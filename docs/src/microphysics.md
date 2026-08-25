@@ -75,6 +75,133 @@ total water, density or total energy.
     In the above derivations we assume that the volume
     of the working fluid is constant (not the pressure).
 
+## Microphysics-numerics integration: the 2-moment + P3 averaging API
+
+The microphysical source terms for the nonequilibrium schemes are supplied by
+[CloudMicrophysics.jl](https://github.com/CliMA/CloudMicrophysics.jl)
+(abbreviated `BMT` below, for its
+`CloudMicrophysics.BulkMicrophysicsTendencies` module). ClimaAtmos does not
+call the individual process rates directly; it calls one bulk-tendency entry
+point, `BMT.bulk_microphysics_tendencies`, and caches the tendencies it
+returns. This section describes how the grid-mean 2-moment + P3 scheme
+(`NonEquilibriumMicrophysics2M`) consumes that API.
+
+### The averaging mode and substep count live on the model
+
+`NonEquilibriumMicrophysics2M` carries a `tendency_mode`, a `BMT.TendencyMode`
+that fixes how the bulk tendency is marched over the step, and an
+`n_substeps` that fixes how many substeps the mode takes. Both are
+configuration-time properties of the model, not of the time stepper, and
+`tendency_mode`'s type parameter keeps `mp2m.tendency_mode` concretely typed
+at every call site.
+
+`microphysics_averaging_mode` selects the mode through
+`get_microphysics_tendency_mode_2m`, mapping to the `RosenbrockAverage`
+presets of `BMT`: `"manual"` (the shared default, also selected by
+`"linearized"`) to `BMT.rosenbrock_manual()`, `"exact"` to
+`BMT.rosenbrock_exact()`, and `"manual_temperature"` to
+`BMT.rosenbrock_manual_temperature()`. Every preset marches the coupled
+warm-rain/P3 state implicitly over `n_substeps` substeps of `dt /
+n_substeps`; they differ in how the substep Jacobian is formed
+(`rosenbrock_manual`'s is written out by hand, `rosenbrock_exact`'s comes from
+automatic differentiation) and, for `rosenbrock_manual_temperature`, in
+carrying air temperature as a ninth state component so that the latent
+heating of a phase change and the saturation it changes are solved together.
+Each substep refreshes the ice-distribution shape parameter from the marched
+state (after the first, which reuses the entry value), applies a water-bound
+and increment limiter, and projects the accepted rime mass/volume pair onto
+its admissible density cone; with `n_substeps == 1` this is a single
+evaluation of that solve.
+
+### Cache-fill cadence: per-RK-stage versus per-time-step
+
+ClimaAtmos evaluates the bulk tendency once and stores it in
+`p.precomputed.ᶜmp_tendency`, then applies the cached value as a forcing in
+the prognostic equations (`microphysics_tendency!`). The cadence at which the
+cache is refilled is configurable for this scheme:
+
+  - By default, `set_microphysics_tendency_cache!` fills the cache once per
+    Runge-Kutta stage, like every other scheme.
+  - When `AtmosWater`'s `microphysics_substep_callback` is set, the fill moves
+    into a once-per-time-step callback (`microphysics_substep_callback!`
+    installed by `default_model_callbacks(::AtmosWater; ...)`) and the
+    per-stage fill is skipped. Every stage of the step then sees the same
+    substep-averaged forcing, which gives the implicit Newton iterations of
+    the IMEX loop a smoother explicit right-hand side than a fill that
+    changes from stage to stage would.
+
+Either way the fill calls
+
+```julia
+ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
+    mode, BMT.Microphysics2Moment(), cm2p, thp, ρ, T, q_tot,
+    q_lcl, n_lcl, q_rai, n_rai, q_ice, n_ice, q_rim, b_rim, logλ,
+    dt, n_substeps, w, p,
+)
+```
+
+where `mode` and `n_substeps` are `mp2m.tendency_mode` and `mp2m.n_substeps`.
+`w` and `p` are the physical vertical velocity and air pressure; the march
+reads them only on its activation branch, and passes them through unused
+otherwise. The returned carrier has a fixed shape: the eight applied
+prognostic tendencies, a `dn_lcl_activation_dt` field that is always zero
+(droplet activation is folded into `dn_lcl_dt`, so this slot exists only to
+keep the carrier's shape stable against a caller expecting it), and an
+`extras` field, empty for now and reserved for a marched shape parameter and
+substep-averaged ice fall speeds that a later change will add without
+touching this carrier's shape again. `_select_2mp3_tendency` keeps the eight
+tendencies and drops the other two before the result is stored in the cache.
+
+### Coupled-sink limiting
+
+The averaged tendency is then scaled by one factor per group of species a
+process depletes together, using `coupled_sink_limit_factor`: cloud liquid
+mass and number, rain mass and number, and the P3 ice quartet (ice mass, ice
+number, rime mass, rime volume) as one group, because rime mass and rime
+volume are subsets of the total ice mass and number. The factor for a group
+is the most restrictive of its members' individual limits; a member that is
+not a sink, or that already respects its limit, contributes a factor of one.
+This bounds what the *cached, step-averaged* tendency can remove over the
+full `dt`, on top of (not instead of) the march's own per-substep water bound
+and positivity floor, which bound what a single substep can remove.
+
+### Droplet activation stays host-side for now
+
+The march's own activation slot is zero here because `mp2m`'s parameters
+carry no aerosol: the host-side `aerosol_activation_sources` block, guarded on
+`p.tracers.prescribed_aerosols_field` being present, is the only source of
+droplet activation applied to this scheme (see [Aerosol Activation for
+2-Moment Microphysics](@ref) below). A later change moves activation into the
+march by configuring the parameters with an aerosol and deletes this
+host-side block in the same change, so the two are never both live for the
+same configuration.
+
+### The IMEX split is a separate axis
+
+Which tendency function evaluates the microphysics forcing is selected by
+`microphysics_tendency_timestepping`, an `Explicit()`/`Implicit()` marker on
+`AtmosWater` set from the `implicit_microphysics` configuration; with
+`Explicit()` the forcing is added in `remaining_tendency!` and with
+`Implicit()` in `implicit_tendency!`. This is orthogonal to the averaging
+mode: the mode decides how the bulk tendency is averaged over the step, while
+the split decides in which tendency function the already-computed forcing is
+applied.
+
+### Data flow
+
+```mermaid
+flowchart TD
+    A["mp2m.tendency_mode, mp2m.n_substeps"] --> B
+    subgraph fill["cache fill (per RK stage, or per step via the substep callback)"]
+        B["set_microphysics_tendency_cache! /<br/>_fill_2m_tendency_cache_gridmean!"] --> C["BMT.bulk_microphysics_tendencies<br/>(implicit substep march)"]
+        C --> D["_select_2mp3_tendency<br/>(drop dn_lcl_activation_dt, extras)"]
+        D --> E["coupled_sink_limit_factor<br/>(liquid, rain, ice quartet)"]
+        E --> F["+ host aerosol_activation_sources"]
+        F --> G["p.precomputed.ᶜmp_tendency"]
+    end
+    G --> H["microphysics_tendency!<br/>Yₜ.c.ρq_lcl += ρ · dq_lcl_dt, ..."]
+```
+
 ## Sedimentation
 
 All microphysics tracers sediment with a bulk (group) sedimentation velocity.

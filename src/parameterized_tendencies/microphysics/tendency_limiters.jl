@@ -105,21 +105,42 @@ The clipped tendency, in the same units as `tendency`.
 end
 
 """
+    sink_scale_factor(S, q, dt, n = 3)
+
+The scaling factor that keeps one sink `S` of one species `q` within its share
+```limit``(q, dt, n)``: `1` unless `S` is a sink exceeding that share, in which
+case the factor that clips it exactly there.
+
+Shared building block of [`coupled_sink_limit_factor`](@ref), which combines it
+across a group of species depleted by the same process.
+"""
+@inline function sink_scale_factor(S, q, dt, n = 3)
+    M = limit(q, dt, n)
+    return ifelse(S < zero(S) && -S > M, M / (-S), one(S))
+end
+
+"""
     coupled_sink_limit_factor(S1, S2, q1, q2, dt, n = 3)
+    coupled_sink_limit_factor(S1, S2, S3, S4, q1, q2, q3, q4, dt, n = 3)
 
-Compute one scaling factor for a pair of tendencies that deplete two species together.
+Compute one scaling factor for a group of tendencies that deplete their species
+together.
 
-Mass and number are depleted by the same process (autoconversion removes both cloud
-liquid mass and droplet number), so they must be scaled by a common factor to keep
-the mean drop size consistent. The factor is the more restrictive of the two
-individual limits; a component that is not a sink, or that already respects its
-limit, contributes a factor of one.
+The pair form is for mass and number depleted by the same process (autoconversion
+removes both cloud liquid mass and droplet number), which must be scaled by a
+common factor to keep the mean drop size consistent. The four-argument form
+extends this to the P3 ice quartet: ice mass, ice number, rime mass, and rime
+volume are one coupled group because rime mass and rime volume are subsets of
+the total ice mass and number, so a process that depletes the ice population
+depletes all four together. Either way the factor is the most restrictive of
+the individual limits; a component that is not a sink, or that already respects
+its limit, contributes a factor of one.
 
 # Arguments
 
-  - `S1`, `S2`: Raw tendencies of the two coupled species [kg/kg/s and kg⁻¹/s];
-    only components with `S < 0` are limited.
-  - `q1`, `q2`: Corresponding available quantities [kg/kg and kg⁻¹].
+  - `S1`, `S2`, (`S3`, `S4`): Raw tendencies of the coupled species [kg/kg/s and
+    kg⁻¹/s]; only components with `S < 0` are limited.
+  - `q1`, `q2`, (`q3`, `q4`): Corresponding available quantities [kg/kg and kg⁻¹].
   - `dt`: Model timestep [s].
   - `n`: Number of competing sinks, default `3` [-].
 
@@ -138,15 +159,15 @@ dn_liq_auto *= f
 ```
 """
 @inline function coupled_sink_limit_factor(S1, S2, q1, q2, dt, n = 3)
-    M1 = limit(q1, dt, n)
-    M2 = limit(q2, dt, n)
-
-    # Compute individual scaling factors (only for sinks)
-    f1 = ifelse(S1 < zero(S1) && -S1 > M1, M1 / (-S1), one(S1))
-    f2 = ifelse(S2 < zero(S2) && -S2 > M2, M2 / (-S2), one(S2))
-
-    # Take most restrictive
-    return min(f1, f2)
+    return min(sink_scale_factor(S1, q1, dt, n), sink_scale_factor(S2, q2, dt, n))
+end
+@inline function coupled_sink_limit_factor(
+    S1, S2, S3, S4, q1, q2, q3, q4, dt, n = 3,
+)
+    return min(
+        sink_scale_factor(S1, q1, dt, n), sink_scale_factor(S2, q2, dt, n),
+        sink_scale_factor(S3, q3, dt, n), sink_scale_factor(S4, q4, dt, n),
+    )
 end
 
 # ============================================================================

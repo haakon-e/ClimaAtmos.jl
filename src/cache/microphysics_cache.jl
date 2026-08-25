@@ -1050,6 +1050,15 @@ end
 ###
 
 function set_microphysics_tendency_cache!(
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
+)
+    # When the substep callback owns the fill, skip the per-stage fill so the
+    # explicit microphysics forcing stays constant across the step's RK
+    # stages. See `microphysics_substep_callback!`.
+    p.atmos.microphysics_substep_callback && return nothing
+    return _fill_2m_tendency_cache_edmf!(Y, p, mp2m, tm)
+end
+function _fill_2m_tendency_cache_edmf!(
     Y, p, ::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
     (; dt) = p
@@ -1144,10 +1153,70 @@ function set_microphysics_tendency_cache!(
     return nothing
 end
 function set_microphysics_tendency_cache!(
-    Y, p, ::NonEquilibriumMicrophysics2M, _,
+    Y, p, mp2m::NonEquilibriumMicrophysics2M, _,
+)
+    # When the substep callback owns the fill, skip the per-stage fill so the
+    # explicit microphysics forcing stays constant across the step's RK
+    # stages. See `microphysics_substep_callback!`.
+    p.atmos.microphysics_substep_callback && return nothing
+    return _fill_2m_tendency_cache_gridmean!(Y, p, mp2m)
+end
+
+"""
+    _select_2mp3_tendency(carrier)
+
+Select the eight applied prognostic tendencies from the fixed-shape carrier
+`BMT.bulk_microphysics_tendencies` returns for the 2-moment + P3 substep march.
+
+The carrier also has a `dn_lcl_activation_dt` field, always zero because
+droplet activation is a per-process slot of the substep whose number source is
+already inside `dn_lcl_dt`, and an `extras` field, empty until a later unit
+fills it with the marched shape parameter and substep-averaged ice fall
+speeds. Neither is a tendency this cache applies, so both are dropped here
+rather than widening `p.precomputed.ᶜmp_tendency`'s element type to carry dead
+or not-yet-used data; a later unit that fills `extras` reads it off the
+carrier before this selection, not off the cache.
+"""
+@inline _select_2mp3_tendency(carrier) = (;
+    dq_lcl_dt = carrier.dq_lcl_dt, dn_lcl_dt = carrier.dn_lcl_dt,
+    dq_rai_dt = carrier.dq_rai_dt, dn_rai_dt = carrier.dn_rai_dt,
+    dq_ice_dt = carrier.dq_ice_dt, dn_ice_dt = carrier.dn_ice_dt,
+    dq_rim_dt = carrier.dq_rim_dt, db_rim_dt = carrier.db_rim_dt,
+)
+
+"""
+    _fill_2m_tendency_cache_gridmean!(Y, p, mp2m::NonEquilibriumMicrophysics2M)
+
+Fill the grid-mean 2-moment + P3 tendency cache `p.precomputed.ᶜmp_tendency`
+from the CloudMicrophysics Rosenbrock substep march.
+
+Calls `BMT.bulk_microphysics_tendencies` with `mp2m.tendency_mode` and
+`mp2m.n_substeps`: with `n_substeps == 1` this is a single evaluation of the
+mode's implicit solve; with `n_substeps > 1` the mode marches the coupled
+warm-rain/P3 state implicitly over that many substeps of `dt` and returns the
+step-averaged tendency. The march refreshes the ice-distribution shape from
+its own state at every substep after the first; the cached `ᶜlogλ` passed in
+here supplies only the entry-state guess (kept current between steps by
+`set_p3_logλ!`), and the per-substep refresh is internal to the march and not
+written back here.
+
+The averaged tendency is then scaled by one coupled-sink factor per group of
+species a process depletes together (cloud liquid mass/number, rain
+mass/number, and the P3 ice quartet mass/number/rime-mass/rime-volume), so
+that no group can be driven past the quantity it has available over `dt`.
+
+Droplet activation is left entirely to the host-side
+`aerosol_activation_sources` block below: `mp2m`'s parameters carry no aerosol
+until a later unit configures kernel activation, so the march's own
+activation slot (folded into `dn_lcl_dt`) is always zero and the host source
+is the only one applied.
+"""
+function _fill_2m_tendency_cache_gridmean!(
+    Y, p, mp2m::NonEquilibriumMicrophysics2M,
 )
     (; dt) = p
-    (; ᶜT, ᶜp, ᶜu, ᶜmp_tendency, ᶜlogλ) = p.precomputed
+    (; ᶜT, ᶜp, ᶜu, ᶜmp_tendency, ᶜlogλ, ᶜq_tot_nonneg) = p.precomputed
+    mode = mp2m.tendency_mode
 
     # get thermodynamics and microphysics params
     cm2p = CAP.microphysics_2m_params(p.params)
@@ -1164,12 +1233,24 @@ function set_microphysics_tendency_cache!(
     ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
     ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
 
-    # Compute microphysics tendency
-    @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
-        BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT,
-        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+    # `ᶜu` is a covariant vector; the march's activation branch needs the
+    # PHYSICAL vertical velocity.
+    ᶜw = @. lazy(w_component(Geometry.WVector(ᶜu)))
+
+    # Compute the CloudMicrophysics-averaged microphysics tendency.
+    @. ᶜmp_tendency = _select_2mp3_tendency(
+        BMT.bulk_microphysics_tendencies(
+            mode, BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT,
+            ᶜq_tot_nonneg, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
+            ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+            dt, mp2m.n_substeps, ᶜw, ᶜp,
+        ),
     )
-    # Apply coupled limiting directly
+
+    # Coupled-sink limiting: one factor per group so a sink cannot remove more
+    # than its group's available quantity over `dt`, keeping paired moments
+    # consistent. The P3 ice quartet is one group because rime mass and rime
+    # volume are subsets of the total ice mass and number.
     ᶜf_liq = @. lazy(
         coupled_sink_limit_factor(
             ᶜmp_tendency.dq_lcl_dt, ᶜmp_tendency.dn_lcl_dt, ᶜq_lcl, ᶜn_lcl, dt,
@@ -1180,10 +1261,21 @@ function set_microphysics_tendency_cache!(
             ᶜmp_tendency.dq_rai_dt, ᶜmp_tendency.dn_rai_dt, ᶜq_rai, ᶜn_rai, dt,
         ),
     )
+    ᶜf_ice = @. lazy(
+        coupled_sink_limit_factor(
+            ᶜmp_tendency.dq_ice_dt, ᶜmp_tendency.dn_ice_dt,
+            ᶜmp_tendency.dq_rim_dt, ᶜmp_tendency.db_rim_dt,
+            ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, dt,
+        ),
+    )
     @. ᶜmp_tendency.dq_lcl_dt *= ᶜf_liq
     @. ᶜmp_tendency.dn_lcl_dt *= ᶜf_liq
     @. ᶜmp_tendency.dq_rai_dt *= ᶜf_rai
     @. ᶜmp_tendency.dn_rai_dt *= ᶜf_rai
+    @. ᶜmp_tendency.dq_ice_dt *= ᶜf_ice
+    @. ᶜmp_tendency.dn_ice_dt *= ᶜf_ice
+    @. ᶜmp_tendency.dq_rim_dt *= ᶜf_ice
+    @. ᶜmp_tendency.db_rim_dt *= ᶜf_ice
 
     # Aerosol activation based on ARG 2000. Requires prescribed aerosols.
     # TODO - should be part of BMT

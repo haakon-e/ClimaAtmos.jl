@@ -307,6 +307,18 @@ function precomputed_quantities(Y, atmos)
         dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
         dq_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
     }
+    # The grid-mean 2-moment + P3 tendency, with the ice number tendency
+    # `dn_ice_dt` that `MP23_NT` lacks: the per-subdomain EDMF fill still
+    # evaluates the warm-rain-only entry point (P3 ice is not yet carried per
+    # subdomain, so its ice tendencies are the `MP23_NT` shape's fixed zeros)
+    # while the grid-mean fill evaluates the full 2M+P3 substep march, whose
+    # carrier has an ice number slot alongside ice mass, rime mass, and rime
+    # volume. Kept as its own type rather than widening `MP23_NT` so the EDMF
+    # cache stays exactly the shape its fill produces.
+    MP2MP3_NT = @NamedTuple{
+        dq_lcl_dt::FT, dn_lcl_dt::FT, dq_rai_dt::FT, dn_rai_dt::FT,
+        dq_ice_dt::FT, dn_ice_dt::FT, dq_rim_dt::FT, db_rim_dt::FT,
+    }
 
     if atmos.microphysics_model isa EquilibriumMicrophysics0M
         # ᶜρ_dq_tot_dt / ᶜρ_de_tot_dt (used in the implicit tendency and the
@@ -331,7 +343,7 @@ function precomputed_quantities(Y, atmos)
             ᶜwᵣ = similar(Y.c, FT),
             ᶜwₙₗ = similar(Y.c, FT),
             ᶜwₙᵣ = similar(Y.c, FT),
-            ᶜmp_tendency = similar(Y.c, MP23_NT),
+            ᶜmp_tendency = similar(Y.c, MP2MP3_NT),
             # ice quantities (P3)
             ᶜwnᵢ = similar(Y.c, FT),
             # Filled with the absent sentinel rather than left uninitialized,

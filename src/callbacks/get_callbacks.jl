@@ -643,6 +643,56 @@ end
 
 default_model_callbacks(component; kwargs...) = ()
 
+"""
+    microphysics_substep_callback!(integrator)
+
+Refill the 2-moment + P3 microphysics tendency cache once per time step.
+
+Installed by `default_model_callbacks(::AtmosWater; ...)` when
+`microphysics_substep_callback` is set on the water model. With the
+per-Runge-Kutta-stage fill skipped in that case (see
+`set_microphysics_tendency_cache!`), every stage of the step then sees the
+same substep-averaged tendency: a constant explicit forcing that gives the
+IMEX loop's implicit Newton iterations a smoother right-hand side than a fill
+that changes from stage to stage would.
+
+Dispatches on the turbulence-convection model to fill either the grid-mean
+cache (`_fill_2m_tendency_cache_gridmean!`) or the per-subdomain EDMF caches
+(`_fill_2m_tendency_cache_edmf!`). A no-op for any other microphysics model.
+"""
+function microphysics_substep_callback!(integrator)
+    Y = integrator.u
+    p = integrator.p
+    mp = p.atmos.microphysics_model
+    tm = p.atmos.turbconv_model
+    if mp isa NonEquilibriumMicrophysics2M
+        if tm isa PrognosticEDMFX
+            _fill_2m_tendency_cache_edmf!(Y, p, mp, tm)
+        else
+            _fill_2m_tendency_cache_gridmean!(Y, p, mp)
+        end
+    end
+    return nothing
+end
+
+"""
+    default_model_callbacks(water::AtmosWater; kwargs...)
+
+Install `microphysics_substep_callback!`, called once per step, when
+`water.microphysics_substep_callback` is set and the model is 2-moment + P3.
+Otherwise returns no callbacks: the per-stage fill in
+`set_microphysics_tendency_cache!` is the default cadence for every other
+microphysics model, and the substep callback would be a redundant no-op for
+them (it only ever fills the 2-moment + P3 caches).
+"""
+function default_model_callbacks(water::AtmosWater; kwargs...)
+    if water.microphysics_substep_callback &&
+       water.microphysics_model isa NonEquilibriumMicrophysics2M
+        return (call_every_n_steps(microphysics_substep_callback!, 1),)
+    end
+    return ()
+end
+
 function default_model_callbacks(radiation::AtmosRadiation;
     dt_rad = "6hours",
     start_date,
