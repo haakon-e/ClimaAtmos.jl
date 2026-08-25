@@ -503,11 +503,13 @@ VALID_CASES = [
 # These are skipped here; their own test files should cover them.
 #
 # Also temporarily includes 2M-only diagnostics ("cdnc", "ncra", "cdncup",
-# "cdncen", "ncraup", "ncraen") - DISABLED (CloudMicrophysics 0.37 compat):
-# 2-moment microphysics is blocked by an `@assert` in `precomputed_quantities`
-# (src/cache/precomputed_quantities.jl), so their `:m2`/`:m2_pedmfx` fixtures
-# are unavailable. Move these back to VALID_CASES once 2M/2M+P3 compatibility
-# with CloudMicrophysics 0.37 is restored.
+# "cdncen", "ncraup", "ncraen") and the 2M+P3 ice diagnostics of
+# p3_diagnostics.jl ("ni", "qiceclip") - DISABLED (CloudMicrophysics 0.37
+# compat): 2-moment microphysics is blocked by an `@assert` in
+# `precomputed_quantities` (src/cache/precomputed_quantities.jl), so their
+# `:m2`/`:m2_pedmfx` fixtures are unavailable and no 2M+P3 fixture can be built
+# at all. Move these back to VALID_CASES once 2M/2M+P3 compatibility with
+# CloudMicrophysics 0.37 is restored.
 #
 SKIP_CASES = Set([
     # tracer_diagnostics.jl
@@ -515,6 +517,8 @@ SKIP_CASES = Set([
     "mmrso4", "mmrss", "o3",
     # 2M-only (temporarily disabled, see note above)
     "cdnc", "ncra", "cdncup", "cdncen", "ncraup", "ncraen",
+    # p3_diagnostics.jl, 2M+P3-only (temporarily disabled, see note above)
+    "ni", "qiceclip",
     # negative_scalars_diagnostics.jl
     "cli_max", "cli_min", "cli_neg_frac", "cli_neg_mean", "cli_neg_sum",
     "cli_pos_frac", "cli_pos_mean", "cli_pos_sum",
