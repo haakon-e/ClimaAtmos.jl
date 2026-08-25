@@ -166,7 +166,11 @@ function compute_∂T_∂θ!(dest, Y, p, thermo_params)
         ᶜq_tot = ᶜq_tot_nonneg
     else
         ᶜq_liq = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
-        ᶜq_ice = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
+        # The cloud-ice mass is `ρq_ice` for P3 and `ρq_icl` otherwise.
+        ᶜq_ice =
+            p.atmos.microphysics_model isa NonEquilibriumMicrophysics2MP3 ?
+            (@. lazy(specific(Y.c.ρq_ice, Y.c.ρ))) :
+            (@. lazy(specific(Y.c.ρq_icl, Y.c.ρ)))
         ᶜq_tot = @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
     end
     ᶜθ_li = @. lazy(
@@ -878,18 +882,30 @@ end
 """
     _grid_mean_cloud_condensate(Y, p, microphysics_model)
 
-Grid-mean cloud condensate `(ᶜq_lcl, ᶜq_icl)`, used by `GridScaleCloud` and,
+Grid-mean cloud condensate `(ᶜq_lcl, ᶜq_ice)`, used by `GridScaleCloud` and,
 without EDMF, by `_get_condensate_means`. With non-equilibrium
 microphysics, uses the prognostic cloud condensate only; the precomputed
 `ᶜq_liq` / `ᶜq_ice` include precipitation (`q_rai` / `q_sno`), which should
 not count as cloud.
 """
-_grid_mean_cloud_condensate(Y, p, ::NonEquilibriumMicrophysics) = (
+_grid_mean_cloud_condensate(Y, p, model::NonEquilibriumMicrophysics) = (
     (@. lazy(max(0, specific(Y.c.ρq_lcl, Y.c.ρ)))),
-    (@. lazy(max(0, specific(Y.c.ρq_icl, Y.c.ρ)))),
+    _grid_mean_cloud_ice(Y, model),
 )
 _grid_mean_cloud_condensate(Y, p, microphysics_model) =
     (p.precomputed.ᶜq_liq, p.precomputed.ᶜq_ice)
+
+"""
+    _grid_mean_cloud_ice(Y, microphysics_model)
+
+Lazy grid-mean cloud-ice specific humidity of a non-equilibrium scheme, read
+from whichever ice mass the scheme carries: the bulk `ρq_icl` of the 1-moment
+and 2-moment schemes, or the single P3 ice mass `ρq_ice`.
+"""
+_grid_mean_cloud_ice(Y, ::NonEquilibriumMicrophysics) =
+    @. lazy(max(0, specific(Y.c.ρq_icl, Y.c.ρ)))
+_grid_mean_cloud_ice(Y, ::NonEquilibriumMicrophysics2MP3) =
+    @. lazy(max(0, specific(Y.c.ρq_ice, Y.c.ρ)))
 NVTX.@annotate function set_cloud_fraction!(
     Y,
     p,
@@ -1150,6 +1166,8 @@ precipitation (`q_raiʲ` / `q_snoʲ`), which should not count as cloud.
 """
 _updraft_cloud_condensate(Y, p, j, ::NonEquilibriumMicrophysics) =
     (Y.c.sgsʲs.:($j).q_lcl, Y.c.sgsʲs.:($j).q_icl)
+_updraft_cloud_condensate(Y, p, j, ::NonEquilibriumMicrophysics2MP3) =
+    (Y.c.sgsʲs.:($j).q_lcl, Y.c.sgsʲs.:($j).q_ice)
 _updraft_cloud_condensate(Y, p, j, microphysics_model) =
     (p.precomputed.ᶜq_liqʲs.:($j), p.precomputed.ᶜq_iceʲs.:($j))
 

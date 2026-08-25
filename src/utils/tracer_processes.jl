@@ -37,6 +37,7 @@ new tracer sediment.
 sedimentation_velocity_name(ρχ_name) =
     ρχ_name == @name(ρq_lcl) ? @name(ᶜwₗ) :
     ρχ_name == @name(ρq_icl) ? @name(ᶜwᵢ) :
+    ρχ_name == @name(ρq_ice) ? @name(ᶜwᵢ) :
     ρχ_name == @name(ρq_rai) ? @name(ᶜwᵣ) :
     ρχ_name == @name(ρq_sno) ? @name(ᶜwₛ) :
     ρχ_name == @name(ρn_lcl) ? @name(ᶜwₙₗ) :
@@ -58,13 +59,17 @@ already indexed into the per-updraft tuple, e.g. `@name(ᶜwᵣʲs.:(1))`.
 sgs_sedimentation_velocity_name(χ_name) =
     χ_name == @name(q_lcl) ? @name(ᶜwₗʲs.:(1)) :
     χ_name == @name(q_icl) ? @name(ᶜwᵢʲs.:(1)) :
+    χ_name == @name(q_ice) ? @name(ᶜwᵢʲs.:(1)) :
     χ_name == @name(q_rai) ? @name(ᶜwᵣʲs.:(1)) :
     χ_name == @name(q_sno) ? @name(ᶜwₛʲs.:(1)) :
     χ_name == @name(n_lcl) ? @name(ᶜwₙₗʲs.:(1)) :
     χ_name == @name(n_rai) ? @name(ᶜwₙᵣʲs.:(1)) : nothing
 
 # Candidate lists fix a deterministic order (masses, then number
-# concentrations, then P3 rime quantities) for all process loops.
+# concentrations, then P3 rime quantities) for all process loops. The bulk
+# cloud-ice mass `ρq_icl` of the 1-moment and 2-moment schemes and the single
+# P3 ice mass `ρq_ice` are mutually exclusive: a state carries one or the
+# other, never both, so both appear here and the presence filter picks one.
 """
     gs_sedimenting_tracer_candidates
 
@@ -81,6 +86,7 @@ rescaled eddy diffusivity.
 const gs_sedimenting_tracer_candidates = (
     @name(ρq_lcl),
     @name(ρq_icl),
+    @name(ρq_ice),
     @name(ρq_rai),
     @name(ρq_sno),
     @name(ρn_lcl),
@@ -96,8 +102,13 @@ Grid-scale `@name`s (relative to `Y.c`) of the sedimenting condensate *mass*
 tracers, the subset of `gs_sedimenting_tracer_candidates` whose sedimentation
 also transports total water and enthalpy.
 """
-const gs_sedimenting_mass_candidates =
-    (@name(ρq_lcl), @name(ρq_icl), @name(ρq_rai), @name(ρq_sno))
+const gs_sedimenting_mass_candidates = (
+    @name(ρq_lcl),
+    @name(ρq_icl),
+    @name(ρq_ice),
+    @name(ρq_rai),
+    @name(ρq_sno),
+)
 
 """
     sgs_sedimenting_tracer_candidates
@@ -109,6 +120,7 @@ sediment, in the same canonical order as
 const sgs_sedimenting_tracer_candidates = (
     @name(q_lcl),
     @name(q_icl),
+    @name(q_ice),
     @name(q_rai),
     @name(q_sno),
     @name(n_lcl),
@@ -121,7 +133,7 @@ SGS `@name`s (relative to `Y.c.sgsʲs.:(1)`) of the sedimenting condensate
 *mass* tracers, whose sedimentation also transports the updraft `q_tot`.
 """
 const sgs_sedimenting_mass_candidates =
-    (@name(q_lcl), @name(q_icl), @name(q_rai), @name(q_sno))
+    (@name(q_lcl), @name(q_icl), @name(q_ice), @name(q_rai), @name(q_sno))
 
 """
     sedimenting_tracer_names(Y)
@@ -216,9 +228,14 @@ are not condensate masses, such as number concentrations.
 """
 condensate_phase(name) =
     (name == @name(ρq_lcl) || name == @name(ρq_rai)) ? TD.Liquid() :
-    (name == @name(ρq_icl) || name == @name(ρq_sno)) ? TD.Ice() :
+    (
+        name == @name(ρq_icl) ||
+        name == @name(ρq_ice) ||
+        name == @name(ρq_sno)
+    ) ? TD.Ice() :
     (name == @name(q_lcl) || name == @name(q_rai)) ? TD.Liquid() :
-    (name == @name(q_icl) || name == @name(q_sno)) ? TD.Ice() : nothing
+    (name == @name(q_icl) || name == @name(q_ice) || name == @name(q_sno)) ?
+    TD.Ice() : nothing
 
 """
     internal_energy_function(phase)

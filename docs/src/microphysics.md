@@ -29,6 +29,11 @@ number concentrations ``(q_{liq}, q_{ice}, q_{rai}, q_{sno}, N_{liq}, N_{rai})``
 the last two carried as `ρn_lcl` and `ρn_rai`.
 Ice and snow are carried but their 2-moment microphysical sources are currently zero;
 only warm-rain processes are active.
+The 2-moment plus P3 option carries the same warm-rain tracers, but replaces the
+bulk cloud-ice and snow pair by the single P3 ice mass `ρq_ice`, which holds all
+frozen water, together with the ice number, rime mass, and rime volume `ρn_ice`,
+`ρq_rim`, and `ρb_rim`. It has no snow category, and `ρq_icl` and `ρq_ice` never
+appear in the same state.
 
 All microphysics mass tracers are part of the working fluid
 and are defined as a ratio of the tracer mass over the mass of the working fluid.
@@ -141,9 +146,9 @@ Hyperdiffusion is a higher order derivative operator, and as a result does not g
 Total water (`q_tot_eff = q_tot - q_rai - q_sno` for the 1M and 2M schemes;
 the full `q_tot` for 0M and 2MP3) and passive tracers are
 hyperdiffused at full strength; the resulting `ρq_tot` mass tendency is
-distributed proportionally to the cloud species (`ρq_lcl`, `ρq_icl`, and their
-number densities). Rain, snow, and rain number density receive no
-hyperdiffusion.
+distributed proportionally to the cloud species (`ρq_lcl`, the cloud-ice mass
+`ρq_icl` or `ρq_ice`, and the number densities paired with them). Rain, snow,
+and rain number density receive no hyperdiffusion.
 
 ### Diffusion
 

@@ -231,6 +231,10 @@ compute_cliup(_, cache, _,
 compute_cliup(state, _, _, ::NonEquilibriumMicrophysics, ::PrognosticEDMFX) =
     (state.c.sgsʲs.:1).q_icl
 
+compute_cliup(
+    state, _, _, ::NonEquilibriumMicrophysics2MP3, ::PrognosticEDMFX,
+) = (state.c.sgsʲs.:1).q_ice
+
 add_diagnostic_variable!(short_name = "cliup", units = "kg kg^-1",
     long_name = "Updraft Mass Fraction of Cloud Ice",
     comments = """

@@ -272,6 +272,8 @@ function precomputed_quantities(Y, atmos)
     else
         (;)
     end
+    # `surface_snow_flux` is the surface flux of all frozen precipitation, not
+    # of the snow category alone; see `set_precipitation_surface_fluxes!`.
     surface_precip_fluxes = (;
         surface_rain_flux = zeros(axes(Fields.level(Y.f, half))),
         surface_snow_flux = zeros(axes(Fields.level(Y.f, half))),
@@ -311,17 +313,16 @@ function precomputed_quantities(Y, atmos)
             ᶜwₗ = similar(Y.c, FT),
             ᶜwᵢ = similar(Y.c, FT),
             ᶜwᵣ = similar(Y.c, FT),
-            ᶜwₛ = similar(Y.c, FT),
             ᶜwₙₗ = similar(Y.c, FT),
             ᶜwₙᵣ = similar(Y.c, FT),
             ᶜmp_tendency = similar(Y.c, MP23_NT),
         )
-        # Add additional quantities for 2M + P3
         if atmos.microphysics_model isa NonEquilibriumMicrophysics2MP3
+            # Add the ice quantities of the P3 scheme. It has no snow
+            # category, and therefore no `ᶜwₛ`: its single ice mass `ρq_ice`
+            # sediments with `ᶜwᵢ`.
             precipitation_quantities = (;
-                # liquid quantities (2M warm rain)
                 precipitation_quantities...,
-                # ice quantities (P3)
                 ᶜwnᵢ = similar(Y.c, FT),
                 ᶜlogλ = similar(Y.c, FT),
                 ᶜScoll = similar(Y.c,
@@ -331,6 +332,9 @@ function precomputed_quantities(Y, atmos)
                     }
                 ),
             )
+        else
+            precipitation_quantities =
+                (; precipitation_quantities..., ᶜwₛ = similar(Y.c, FT))
         end
     else
         precipitation_quantities = (;)
@@ -776,8 +780,15 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
         else  # NonEquilibriumMicrophysics
             @. ᶜq_liq =
                 max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
-            @. ᶜq_ice =
-                max(0, specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ))
+            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+                # The single P3 ice mass already holds all frozen water.
+                @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
+            else  # NonEquilibriumMicrophysics1M or NonEquilibriumMicrophysics2M
+                @. ᶜq_ice = max(
+                    0,
+                    specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ),
+                )
+            end
             # Clamp q_tot ≥ q_cond to ensure non-negative vapor (q_vap = q_tot - q_cond)
             @. ᶜq_tot_nonneg =
                 max(ᶜq_liq + ᶜq_ice, specific(Y.c.ρq_tot, Y.c.ρ))

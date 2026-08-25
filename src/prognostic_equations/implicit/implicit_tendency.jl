@@ -219,12 +219,16 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     # Here we add the vertical advection with precipitation terminal velocity
     # using downward biasing and free outflow bottom boundary condition
     if microphysics_model isa NonEquilibriumMicrophysics
-        (; ᶜwₗ, ᶜwᵢ) = p.precomputed
+        (; ᶜwₗ) = p.precomputed
         @. Yₜ.c.ρq_lcl -= ᶜprecipdivᵥ(
             ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
                 Geometry.WVector(-(ᶜwₗ)) * specific(Y.c.ρq_lcl, Y.c.ρ),
             ),
         )
+    end
+    if microphysics_model isa
+       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
+        (; ᶜwᵢ) = p.precomputed
         @. Yₜ.c.ρq_icl -= ᶜprecipdivᵥ(
             ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
                 Geometry.WVector(-(ᶜwᵢ)) * specific(Y.c.ρq_icl, Y.c.ρ),
@@ -270,12 +274,12 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
         )
     end
     if microphysics_model isa NonEquilibriumMicrophysics2MP3
-        (; ρ, ρn_ice, ρq_rim, ρb_rim) = Y.c
+        (; ρ, ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
         ᶜwnᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwnᵢ))
         ᶜwᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwᵢ))
         ᶠρ = @. lazy(ᶠinterp(ρ * ᶜJ) / ᶠJ)
 
-        # Note: `ρq_icl` is handled above, in `microphysics_model isa NonEquilibriumMicrophysics`
+        @. Yₜ.c.ρq_ice -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρq_ice, ρ)))
         @. Yₜ.c.ρn_ice -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwnᵢ * specific(ρn_ice, ρ)))
         @. Yₜ.c.ρq_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρq_rim, ρ)))
         @. Yₜ.c.ρb_rim -= ᶜprecipdivᵥ(ᶠρ * ᶠright_bias(- ᶜwᵢ * specific(ρb_rim, ρ)))

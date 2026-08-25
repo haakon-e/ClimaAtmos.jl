@@ -19,7 +19,7 @@ const Iᵢ = TD.internal_energy_ice
 
 Return the internal-energy function appropriate to the phase of the tracer
 `name`: `TD.internal_energy_liquid` for cloud liquid and rain, and
-`TD.internal_energy_ice` for cloud ice and snow. Accepts the specific,
+`TD.internal_energy_ice` for cloud ice, P3 ice, and snow. Accepts the specific,
 density-weighted, and `Y.c`-qualified spellings of each tracer name. Called from
 `set_precipitation_velocities!`.
 """
@@ -36,10 +36,13 @@ internal_energy_func(
 internal_energy_func(
     ::Union{
         MatrixFields.FieldName{(:q_icl,)},
+        MatrixFields.FieldName{(:q_ice,)},
         MatrixFields.FieldName{(:q_sno,)},
         MatrixFields.FieldName{(:ρq_icl,)},
+        MatrixFields.FieldName{(:ρq_ice,)},
         MatrixFields.FieldName{(:ρq_sno,)},
         MatrixFields.FieldName{(:c, :ρq_icl)},
+        MatrixFields.FieldName{(:c, :ρq_ice)},
         MatrixFields.FieldName{(:c, :ρq_sno)},
     },
 ) = TD.internal_energy_ice
@@ -86,8 +89,9 @@ Dispatches on `microphysics_model` (`NonEquilibriumMicrophysics1M`,
 zeroes the advection contributions. Returns `nothing`.
 
 Mutates in `p.precomputed`: the velocity fields available for the scheme (`ᶜwₗ`,
-`ᶜwᵢ`, `ᶜwᵣ`, `ᶜwₛ`, plus number-weighted `ᶜwₙₗ`/`ᶜwₙᵣ` for 2M and `ᶜwnᵢ`/`ᶜlogλ`
-for P3 ice) and the advection contributions `ᶜwₜqₜ` and `ᶜwₕhₜ`.
+`ᶜwᵢ`, `ᶜwᵣ`, the snow velocity `ᶜwₛ` for the schemes that carry a snow
+category, plus number-weighted `ᶜwₙₗ`/`ᶜwₙᵣ` for 2M and `ᶜwnᵢ`/`ᶜlogλ` for P3
+ice) and the advection contributions `ᶜwₜqₜ` and `ᶜwₕhₜ`.
 
 For `PrognosticEDMFX`, the per-subdomain velocities (`ᶜwₗʲs`, `ᶜwᵢʲs`, `ᶜwᵣʲs`,
 `ᶜwₛʲs`, ...) are also computed, and the grid-mean velocities are mass-weighted
@@ -605,7 +609,7 @@ function set_precipitation_velocities!(
     Y, p, ::NonEquilibriumMicrophysics2MP3, _,
 )
     ## liquid quantities (2M warm rain)
-    (; ᶜwₗ, ᶜwᵣ, ᶜwnₗ, ᶜwnᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
+    (; ᶜwₗ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
     (; ᶜΦ) = p.core
 
     (; ρ, ρq_lcl, ρn_lcl, ρq_rai, ρn_rai) = Y.c
@@ -625,7 +629,7 @@ function set_precipitation_velocities!(
             ρ, max(zero(ρ), ρn_rai),
         ),
     )
-    @. ᶜwnᵣ = getindex(ᶜrai_w_terms, 1)
+    @. ᶜwₙᵣ = getindex(ᶜrai_w_terms, 1)
     @. ᶜwᵣ = getindex(ᶜrai_w_terms, 2)
     # Number- and mass weighted cloud liquid terminal velocity [m/s]
     ᶜliq_w_terms = @. lazy(
@@ -635,11 +639,11 @@ function set_precipitation_velocities!(
             ρ, max(zero(ρ), ρn_lcl),
         ),
     )
-    @. ᶜwnₗ = getindex(ᶜliq_w_terms, 1)
+    @. ᶜwₙₗ = getindex(ᶜliq_w_terms, 1)
     @. ᶜwₗ = getindex(ᶜliq_w_terms, 2)
 
     ## Ice quantities
-    (; ρq_icl, ρn_ice, ρq_rim, ρb_rim) = Y.c
+    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
     (; ᶜwᵢ) = p.precomputed
 
     # P3 ice params from unified container
@@ -649,10 +653,10 @@ function set_precipitation_velocities!(
     # Calculate terminal velocities
     (; ᶜlogλ, ᶜwnᵢ) = p.precomputed
     use_aspect_ratio = true  # TODO: Make a config option
-    ᶜF_rim = @. lazy(ρq_rim / ρq_icl)
+    ᶜF_rim = @. lazy(ρq_rim / ρq_ice)
     ᶜρ_rim = @. lazy(ρq_rim / ρb_rim)
     ᶜstate_p3 = @. lazy(CMP3.P3State(p3_ice.scheme,
-        max(0, ρq_icl), max(0, ρn_ice), ᶜF_rim, ᶜρ_rim,
+        max(0, ρq_ice), max(0, ρn_ice), ᶜF_rim, ᶜρ_rim,
     ))
     @. ᶜlogλ = CMP3.get_distribution_logλ(ᶜstate_p3)
     args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
@@ -660,11 +664,11 @@ function set_precipitation_velocities!(
     @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; use_aspect_ratio)
 
     # compute their contributions to energy and total water advection
-    @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_icl + ᶜwᵣ * ρq_rai) / ρ
+    @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
     @. ᶜwₕhₜ =
         Geometry.WVector(
             ᶜwₗ * ρq_lcl * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwₗ, ᶜu))) +
-            ᶜwᵢ * ρq_icl * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ, ᶜu))) +
+            ᶜwᵢ * ρq_ice * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ, ᶜu))) +
             ᶜwᵣ * ρq_rai * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵣ, ᶜu))),
         ) / ρ
     return nothing
@@ -1202,7 +1206,7 @@ function set_microphysics_tendency_cache!(
     ᶜn_lcl = @. lazy(specific(Y.c.ρn_lcl, Y.c.ρ))
     ᶜn_rai = @. lazy(specific(Y.c.ρn_rai, Y.c.ρ))
     # Get specific quantities (P3 ice)
-    ᶜq_icl = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
+    ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
     ᶜn_ice = @. lazy(specific(Y.c.ρn_ice, Y.c.ρ))
     ᶜq_rim = @. lazy(specific(Y.c.ρq_rim, Y.c.ρ))
     ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
@@ -1211,7 +1215,7 @@ function set_microphysics_tendency_cache!(
     # TODO - looks like aerosol activation is missing
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
         BMT.Microphysics2Moment(), params_2mp3, thp, Y.c.ρ, ᶜT,
-        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_icl, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
+        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
     )
     # Apply coupled limiting directly
     ᶜf_liq = @. lazy(
@@ -1231,9 +1235,6 @@ function set_microphysics_tendency_cache!(
     # TODO - unify the P3 logic with mp_tendency
     @. ᶜScoll.dq_rim_dt = ᶜmp_tendency.dq_rim_dt
     @. ᶜScoll.db_rim_dt = ᶜmp_tendency.db_rim_dt
-    # TODO - snow not used in P3 (ice encompasses all frozen hydrometeors)
-    # Fix the structure of the named tuple
-    @. ᶜmp_tendency.dq_sno_dt = 0
     return nothing
 end
 
@@ -1248,6 +1249,12 @@ Mutates `p.precomputed.surface_rain_flux` and `p.precomputed.surface_snow_flux`
 sign convention is upward-positive, so all three are negative when precipitation
 reaches the surface.
 
+`surface_snow_flux` carries every frozen species that reaches the surface, not
+only the snow category: cloud ice and snow for the bulk schemes, and the single
+P3 ice mass for the P3 scheme, which represents all frozen water. Downstream
+consumers, including the coupler, read it as the total frozen-precipitation
+flux.
+
 Dispatch on `microphysics_model`:
 
   - `EquilibriumMicrophysics0M`: the fluxes are column integrals of the
@@ -1257,13 +1264,14 @@ Dispatch on `microphysics_model`:
     are evaluated at the bottom cell face from the level-1 specific humidities and
     terminal velocities (`ᶜwᵣ`, `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted
     extrapolation of density to the surface. Uses `p.scratch` scalars.
-  - `NonEquilibriumMicrophysics2MP3`: delegates to the 2M method; `ρn_ice`,
-    `ρq_rim`, and `ρb_rim` are not yet accounted for.
+  - `NonEquilibriumMicrophysics2MP3`: the same bottom-face evaluation over the
+    three sedimenting mass categories of the scheme (`ρq_rai`, `ρq_lcl`,
+    `ρq_ice`); `ρn_ice`, `ρq_rim`, and `ρb_rim` are not yet accounted for.
   - Default: no-op.
 
 Must be called after `set_microphysics_tendency_cache!` (0M needs the column
-`q_tot` sink) and after `set_precipitation_velocities!` (1M/2M need the terminal
-velocities).
+`q_tot` sink) and after `set_precipitation_velocities!` (the non-equilibrium
+schemes need the terminal velocities).
 """
 set_precipitation_surface_fluxes!(Y, p, _) = nothing
 function set_precipitation_surface_fluxes!(
@@ -1351,6 +1359,43 @@ function set_precipitation_surface_fluxes!(
     p,
     ::NonEquilibriumMicrophysics2MP3,
 )
-    set_precipitation_surface_fluxes!(Y, p, NonEquilibriumMicrophysics2M())
+    (; surface_rain_flux, surface_snow_flux) = p.precomputed
+    (; col_integrated_precip_energy_tendency) = p.precomputed
+    (; ᶜwᵣ, ᶜwₗ, ᶜwᵢ, ᶜwₕhₜ) = p.precomputed
+    ᶜJ = Fields.local_geometry_field(Y.c).J
+    ᶠJ = Fields.local_geometry_field(Y.f).J
+    sfc_J = Fields.level(ᶠJ, Fields.half)
+    sfc_space = axes(sfc_J)
+
+    # Jacobian-weighted extrapolation from interior to surface, consistent with
+    # the reconstruction of density on cell faces, ᶠρ = ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ
+    sfc_lev(x) =
+        Fields.Field(Fields.field_values(Fields.level(x, 1)), sfc_space)
+    int_J = sfc_lev(ᶜJ)
+    int_ρ = sfc_lev(Y.c.ρ)
+    sfc_ρ = @. lazy(int_ρ * int_J / sfc_J)
+
+    # Constant extrapolation to surface, consistent with simple downwinding
+    # Temporary scratch variables are used here until CC.field_values supports <lazy> fields
+    ᶜq_rai = p.scratch.ᶜtemp_scalar
+    ᶜq_lcl = p.scratch.ᶜtemp_scalar_2
+    ᶜq_ice = p.scratch.ᶜtemp_scalar_3
+    @. ᶜq_rai = specific(Y.c.ρq_rai, Y.c.ρ)
+    @. ᶜq_lcl = specific(Y.c.ρq_lcl, Y.c.ρ)
+    @. ᶜq_ice = specific(Y.c.ρq_ice, Y.c.ρ)
+    sfc_qᵣ = sfc_lev(ᶜq_rai)
+    sfc_qₗ = sfc_lev(ᶜq_lcl)
+    sfc_qᵢ = sfc_lev(ᶜq_ice)
+    sfc_wᵣ = sfc_lev(ᶜwᵣ)
+    sfc_wₗ = sfc_lev(ᶜwₗ)
+    sfc_wᵢ = sfc_lev(ᶜwᵢ)
+    sfc_wₕhₜ = sfc_lev(ᶜwₕhₜ.components.data.:1)
+
+    # P3 ice is the only frozen category, so it is the whole snow flux.
+    @. surface_rain_flux = sfc_ρ * (sfc_qᵣ * (-sfc_wᵣ) + sfc_qₗ * (-sfc_wₗ))
+    @. surface_snow_flux = sfc_ρ * sfc_qᵢ * (-sfc_wᵢ)
+    @. col_integrated_precip_energy_tendency = sfc_ρ * (-sfc_wₕhₜ)
+
     # TODO: Figure out what to do for ρn_ice, ρq_rim, ρb_rim
+    return nothing
 end

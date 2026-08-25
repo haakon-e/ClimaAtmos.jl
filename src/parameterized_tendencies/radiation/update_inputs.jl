@@ -284,7 +284,8 @@ Return the cloud condensate specific contents seen by radiation [kg/kg].
 With `NonEquilibriumMicrophysics` the precomputed `ᶜq_liq` and `ᶜq_ice` also include
 precipitation (`q_lcl + q_rai` and `q_icl + q_sno`), which must not contribute to cloud
 optics, so these methods return a lazy broadcast of the prognostic cloud condensate alone,
-floored at zero. For every other microphysics model the precomputed values already exclude
+floored at zero. The cloud-ice mass is `ρq_icl` for the bulk schemes and `ρq_ice` for P3.
+For every other microphysics model the precomputed values already exclude
 precipitation and are passed through unchanged.
 
 Called from `update_cloud_properties!`.
@@ -294,6 +295,8 @@ Called from `update_cloud_properties!`.
 ᶜcloud_liquid_water_content(microphysics_model, u, ᶜq_liq) = ᶜq_liq
 ᶜcloud_ice_water_content(::NonEquilibriumMicrophysics, u, ᶜq_ice) =
     @. lazy(max(0, specific(u.c.ρq_icl, u.c.ρ)))
+ᶜcloud_ice_water_content(::NonEquilibriumMicrophysics2MP3, u, ᶜq_ice) =
+    @. lazy(max(0, specific(u.c.ρq_ice, u.c.ρ)))
 ᶜcloud_ice_water_content(microphysics_model, u, ᶜq_ice) = ᶜq_ice
 
 """

@@ -334,12 +334,12 @@ function edmfx_sgs_diffusive_flux_tendency!(
 
             # Distribute K_h q_tot diffusion to cloud mass and number species.
             ᶜratio = p.scratch.ᶜtemp_scalar_4
-            for (q_name, n_name) in (
-                (@name(q_lcl), @name(n_lcl)),
-                (@name(q_icl), @name(n_icl)),
+            for (q_name, n_names) in (
+                (@name(q_lcl), (@name(n_lcl),)),
+                (@name(q_icl), ()),
+                (@name(q_ice), ()),
             )
                 ρq_name = get_ρχ_name(q_name)
-                ρn_name = get_ρχ_name(n_name)
                 MatrixFields.has_field(Y.c, ρq_name) || continue
                 ᶜρq = MatrixFields.get_field(Y.c, ρq_name)
                 ᶜρqₜ = MatrixFields.get_field(Yₜ.c, ρq_name)
@@ -354,7 +354,9 @@ function edmfx_sgs_diffusive_flux_tendency!(
                         end
                     end
                 end
-                if MatrixFields.has_field(Y.c, ρn_name)
+                for n_name in n_names
+                    ρn_name = get_ρχ_name(n_name)
+                    MatrixFields.has_field(Y.c, ρn_name) || continue
                     ᶜρn = MatrixFields.get_field(Y.c, ρn_name)
                     ᶜρnₜ = MatrixFields.get_field(Yₜ.c, ρn_name)
                     @. ᶜρnₜ -= ᶜratio * max(FT(0), ᶜρn) / max(ᶜρq, ϵ_FT) * ᶜρχₜ_diffusion
@@ -497,9 +499,13 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
 
         # Distribute the q_tot_eff diffusion to cloud mass and number species.
         ᶜratio = p.scratch.ᶜtemp_scalar_4
-        for (q_name, n_name, ρq_name, ρn_name) in (
-            (@name(q_lcl), @name(n_lcl), @name(c.ρq_lcl), @name(c.ρn_lcl)),
-            (@name(q_icl), @name(n_icl), @name(c.ρq_icl), @name(c.ρn_icl)),
+        for (q_name, ρq_name, n_pairs) in (
+            (
+                @name(q_lcl), @name(c.ρq_lcl),
+                ((@name(n_lcl), @name(c.ρn_lcl)),),
+            ),
+            (@name(q_icl), @name(c.ρq_icl), ()),
+            (@name(q_ice), @name(c.ρq_ice), ()),
         )
             MatrixFields.has_field(Y, ρq_name) || continue
             ᶜρq = MatrixFields.get_field(Y, ρq_name)
@@ -515,7 +521,8 @@ function edmfx_sgs_horizontal_diffusive_flux_tendency!(
                     end
                 end
             end
-            if MatrixFields.has_field(Y, ρn_name)
+            for (n_name, ρn_name) in n_pairs
+                MatrixFields.has_field(Y, ρn_name) || continue
                 ᶜρn = MatrixFields.get_field(Y, ρn_name)
                 ᶜρnₜ = MatrixFields.get_field(Yₜ, ρn_name)
                 @. ᶜρnₜ +=

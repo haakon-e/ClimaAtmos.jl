@@ -62,6 +62,10 @@ By convention, when all partitions of the phase of water are included, we use
 - `q_liq` = specific humidity, all liquid
 - `q_ice` = specific humidity, all ice
 
+The P3 scheme follows that convention for its prognostic ice: its single ice
+category holds all frozen water, so its state field is `ρq_ice`, not `ρq_icl`,
+and the scheme carries no `ρq_sno`.
+
 Terminal velocities are per-species:
 
 - `terminal_velocity_<spe>` = mass-weighted terminal fall speed of `<spe>` [m/s]: e.g. `terminal_velocity_rai`, `terminal_velocity_sno`

@@ -14,6 +14,8 @@ include("test_helpers.jl")
 @testset "Sedimentation velocity names" begin
     @test CA.sedimentation_velocity_name(@name(ρq_lcl)) == @name(ᶜwₗ)
     @test CA.sedimentation_velocity_name(@name(ρq_icl)) == @name(ᶜwᵢ)
+    # The P3 ice mass sediments with the same ice velocity as the bulk ice
+    @test CA.sedimentation_velocity_name(@name(ρq_ice)) == @name(ᶜwᵢ)
     @test CA.sedimentation_velocity_name(@name(ρq_rai)) == @name(ᶜwᵣ)
     @test CA.sedimentation_velocity_name(@name(ρq_sno)) == @name(ᶜwₛ)
     @test CA.sedimentation_velocity_name(@name(ρn_lcl)) == @name(ᶜwₙₗ)
@@ -27,6 +29,8 @@ include("test_helpers.jl")
 
     @test CA.sgs_sedimentation_velocity_name(@name(q_lcl)) ==
           @name(ᶜwₗʲs.:(1))
+    @test CA.sgs_sedimentation_velocity_name(@name(q_ice)) ==
+          @name(ᶜwᵢʲs.:(1))
     @test CA.sgs_sedimentation_velocity_name(@name(n_rai)) ==
           @name(ᶜwₙᵣʲs.:(1))
     @test isnothing(CA.sgs_sedimentation_velocity_name(@name(q_tot)))
@@ -37,9 +41,11 @@ end
     @test CA.condensate_phase(@name(ρq_lcl)) == TD.Liquid()
     @test CA.condensate_phase(@name(ρq_rai)) == TD.Liquid()
     @test CA.condensate_phase(@name(ρq_icl)) == TD.Ice()
+    @test CA.condensate_phase(@name(ρq_ice)) == TD.Ice()
     @test CA.condensate_phase(@name(ρq_sno)) == TD.Ice()
     # SGS / specific names
     @test CA.condensate_phase(@name(q_rai)) == TD.Liquid()
+    @test CA.condensate_phase(@name(q_ice)) == TD.Ice()
     @test CA.condensate_phase(@name(q_sno)) == TD.Ice()
     # number concentrations and non-condensates have no phase
     @test isnothing(CA.condensate_phase(@name(ρn_lcl)))
@@ -148,6 +154,50 @@ end
     end
     for name in CA.sedimenting_sgs_tracer_names(Y_1m)
         @test !isnothing(CA.sgs_sedimentation_velocity_name(name))
+    end
+
+    # 2M+P3 grid-mean state: the single ice mass `ρq_ice` stands in for
+    # `ρq_icl`, and the scheme carries no snow category
+    Y_p3 = (;
+        c = similar(
+            coords,
+            NamedTuple{
+                (
+                    :ρ,
+                    :ρe_tot,
+                    :ρq_tot,
+                    :ρq_lcl,
+                    :ρq_ice,
+                    :ρq_rai,
+                    :ρn_lcl,
+                    :ρn_rai,
+                    :ρn_ice,
+                    :ρq_rim,
+                    :ρb_rim,
+                ),
+                NTuple{11, FT},
+            },
+        ),
+    )
+
+    @test CA.sedimenting_tracer_names(Y_p3) == (
+        @name(ρq_lcl),
+        @name(ρq_ice),
+        @name(ρq_rai),
+        @name(ρn_lcl),
+        @name(ρn_rai),
+        @name(ρn_ice),
+        @name(ρq_rim),
+        @name(ρb_rim),
+    )
+    @test CA.sedimenting_mass_names(Y_p3) ==
+          (@name(ρq_lcl), @name(ρq_ice), @name(ρq_rai))
+    @test CA.passive_gs_tracer_names(Y_p3) == ()
+    for name in CA.sedimenting_tracer_names(Y_p3)
+        @test !isnothing(CA.sedimentation_velocity_name(name))
+    end
+    for name in CA.sedimenting_mass_names(Y_p3)
+        @test !isnothing(CA.condensate_phase(name))
     end
 end
 

@@ -61,8 +61,9 @@ for each advected quantity, incrementing:
 
   - `Yₜ.c.ρe_tot`, advecting the total enthalpy `ᶜh_tot`.
   - `Yₜ.c.ρq_tot`, unless the microphysics model is a `DryModel`.
-  - `Yₜ.c.ρq_lcl` and `Yₜ.c.ρq_icl`, for a `NonEquilibriumMicrophysics` model. Rain
-    and snow are not subsided.
+  - `Yₜ.c.ρq_lcl` and the cloud-ice mass of the scheme (`ρq_icl`, or the P3
+    `ρq_ice`), for a `NonEquilibriumMicrophysics` model. Rain and snow are not
+    subsided.
 
 Reads `Y.c.ρ`, the precomputed `ᶜh_tot`, and scratch space; `t` is unused. Called
 from `additional_tendency!`. Returns `nothing`.
@@ -95,14 +96,27 @@ function subsidence_tendency!(Yₜ, Y, p, t, subsidence::LargeScaleSubsidence)
                 ᶜq_lcl,
                 Val{:first_order}(),
             )
-            ᶜq_icl = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
-            subsidence!(
-                Yₜ.c.ρq_icl,
-                Y.c.ρ,
-                ᶠsubsidence³,
-                ᶜq_icl,
-                Val{:first_order}(),
-            )
+            # The cloud-ice mass is `ρq_icl` for the bulk schemes and `ρq_ice`
+            # for P3; the two names never coexist in a state.
+            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+                ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
+                subsidence!(
+                    Yₜ.c.ρq_ice,
+                    Y.c.ρ,
+                    ᶠsubsidence³,
+                    ᶜq_ice,
+                    Val{:first_order}(),
+                )
+            else
+                ᶜq_icl = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
+                subsidence!(
+                    Yₜ.c.ρq_icl,
+                    Y.c.ρ,
+                    ᶠsubsidence³,
+                    ᶜq_icl,
+                    Val{:first_order}(),
+                )
+            end
         end
     end
 

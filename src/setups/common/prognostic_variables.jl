@@ -71,8 +71,13 @@ Return the grid-scale moisture prognostic variables [kg/m³] required by
 `microphysics_model`.
 
 Empty for a `DryModel`; `ρq_tot` alone for `EquilibriumMicrophysics0M`, whose
-condensate is diagnosed; `ρq_tot`, `ρq_lcl`, and `ρq_icl` for every
+condensate is diagnosed; `ρq_tot`, `ρq_lcl`, and an ice mass for every
 non-equilibrium model, which carries cloud liquid and cloud ice.
+
+The 1-moment and 2-moment schemes carry the bulk cloud-ice mass `ρq_icl`
+alongside a separate snow category `ρq_sno`. The P3 scheme instead carries the
+single ice mass `ρq_ice`, which holds all frozen water, so the two names are
+mutually exclusive: a state has one or the other, never both.
 """
 moisture_variables(ρ, physical_state, ::DryModel) = (;)
 moisture_variables(ρ, ps, ::EquilibriumMicrophysics0M) = (; ρq_tot = ρ * ps.q_tot)
@@ -80,6 +85,11 @@ moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics) = (;
     ρq_tot = ρ * physical_state.q_tot,
     ρq_lcl = ρ * physical_state.q_liq,
     ρq_icl = ρ * physical_state.q_ice,
+)
+moisture_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2MP3) = (;
+    ρq_tot = ρ * physical_state.q_tot,
+    ρq_lcl = ρ * physical_state.q_liq,
+    ρq_ice = ρ * physical_state.q_ice,
 )
 
 # ============================================================================
@@ -95,12 +105,9 @@ Return the grid-scale precipitation prognostic variables required by
 Empty for `DryModel` and `EquilibriumMicrophysics0M`, whose precipitation is
 diagnostic. One-moment adds the rain and snow contents `ρq_rai`, `ρq_sno`
 [kg/m³]; two-moment adds the droplet and raindrop number concentrations
-`ρn_lcl`, `ρn_rai` [1/m³]; the P3 variant further adds the ice variables
-`ρq_icl`, `ρn_ice`, `ρq_rim`, and `ρb_rim`.
-
-The P3 method also re-emits `ρq_icl`, which `moisture_variables` has already
-supplied with the same value; the duplicate key is harmless because the
-NamedTuple keeps the last one.
+`ρn_lcl`, `ρn_rai` [1/m³]; the P3 variant further adds the ice number,
+rime mass, and rime volume `ρn_ice`, `ρq_rim`, and `ρb_rim`, and carries no
+snow category, because its single ice mass `ρq_ice` holds all frozen water.
 """
 precip_variables(ρ, physical_state, ::DryModel) = (;)
 precip_variables(ρ, physical_state, ::EquilibriumMicrophysics0M) = (;)
@@ -119,10 +126,8 @@ function precip_variables(ρ, physical_state, ::NonEquilibriumMicrophysics2MP3)
         ρn_lcl = ρ * physical_state.n_liq,
         ρn_rai = ρ * physical_state.n_rai,
         ρq_rai = ρ * physical_state.q_rai,
-        ρq_sno = ρ * physical_state.q_sno,
     )
     cold_state = (;
-        ρq_icl = ρ * physical_state.q_ice,
         ρn_ice = ρ * physical_state.n_ice,
         ρq_rim = ρ * physical_state.q_rim,
         ρb_rim = ρ * physical_state.b_rim,
@@ -235,6 +240,15 @@ function turbconv_center_variables(
         sgsʲs = uniform_subdomains(
             (; ρa, mse, q_tot, q_lcl = q_liq, q_icl = q_ice, q_rai, q_sno,
                 chem_sgs...),
+            turbconv_model,
+        )
+    elseif microphysics_model isa NonEquilibriumMicrophysics2MP3
+        sgsʲs = uniform_subdomains(
+            (; ρa, mse, q_tot,
+                q_lcl = q_liq, q_ice, q_rai,
+                n_lcl = n_liq, n_rai,
+                chem_sgs...,
+            ),
             turbconv_model,
         )
     else  # NonEquilibriumMicrophysics2M

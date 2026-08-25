@@ -130,7 +130,8 @@ Accumulate the full viscous-sponge tendency into `Yₜ` in-place. No-op when
     matching the hyperdiffusion and vertical-diffusion energy treatments.
   - Total-water mass: diffuse `q_tot_eff`; apply the aggregate tendency to
     `c.ρq_tot` and `c.ρ`; distribute it proportionally to the suspended
-    cloud mass species (`ρq_lcl`, `ρq_icl`).
+    cloud mass species (`ρq_lcl` and the cloud-ice mass, `ρq_icl` or the P3
+    `ρq_ice`).
   - Rain and snow are not sponge-diffused.
   - Passive (non-microphysics) grid-scale tracers: full independent
     diffusion.
@@ -199,9 +200,10 @@ NVTX.@annotate function viscous_sponge_tendency!(Yₜ, Y, p)
         @. Yₜ.c.ρq_tot += ᶜρq_tot_diff
         @. Yₜ.c.ρ += ᶜρq_tot_diff
         ᶜratio = p.scratch.ᶜtemp_scalar_3
-        for (ρq_name, ρn_name) in (
-            (@name(c.ρq_lcl), @name(c.ρn_lcl)),
-            (@name(c.ρq_icl), @name(c.ρn_icl)),
+        for (ρq_name, ρn_names) in (
+            (@name(c.ρq_lcl), (@name(c.ρn_lcl),)),
+            (@name(c.ρq_icl), ()),
+            (@name(c.ρq_ice), ()),
         )
             MatrixFields.has_field(Y, ρq_name) || continue
             ᶜρq = MatrixFields.get_field(Y, ρq_name)
@@ -211,7 +213,8 @@ NVTX.@annotate function viscous_sponge_tendency!(Yₜ, Y, p)
                 min(FT(1), specific(ᶜρq, Y.c.ρ) / max(ᶜq_tot_eff, ϵ_FT)),
             )
             @. ᶜρqₜ += ᶜratio * ᶜρq_tot_diff
-            if MatrixFields.has_field(Y, ρn_name)
+            for ρn_name in ρn_names
+                MatrixFields.has_field(Y, ρn_name) || continue
                 ᶜρn = MatrixFields.get_field(Y, ρn_name)
                 ᶜρnₜ = MatrixFields.get_field(Yₜ, ρn_name)
                 @. ᶜρnₜ +=

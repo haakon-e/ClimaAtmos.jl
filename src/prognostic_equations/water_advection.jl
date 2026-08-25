@@ -13,7 +13,8 @@ Add the grid-mean tendencies from sedimentation of the water species and the
 energy they carry.
 
 Increments `Yₜ.c.ρ`, `Yₜ.c.ρq_tot`, and `Yₜ.c.ρe_tot`. For each sedimenting
-species present in `Y.c` (`ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno`), the mass
+species present in `Y.c` (`ρq_lcl`, `ρq_icl` or the P3 `ρq_ice`, `ρq_rai`,
+`ρq_sno`), the mass
 tendency is the conservative flux convergence `-∇⋅F` of the downward flux
 `ρ w q`, added to both density and total water, and the energy tendency carries
 the specific energy `e_int(T) + Φ + Kin(w, u)`, with `e_int` the liquid or ice
@@ -51,13 +52,17 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
     microphysics_tracers = (
         (@name(ρq_lcl), @name(ᶜwₗ)),
         (@name(ρq_icl), @name(ᶜwᵢ)),
+        (@name(ρq_ice), @name(ᶜwᵢ)),
         (@name(ρq_rai), @name(ᶜwᵣ)),
         (@name(ρq_sno), @name(ᶜwₛ)),
     )
     internal_energy_func(name) =
         (name == @name(ρq_lcl) || name == @name(ρq_rai)) ? TD.internal_energy_liquid :
-        (name == @name(ρq_icl) || name == @name(ρq_sno)) ? TD.internal_energy_ice :
-        nothing
+        (
+            name == @name(ρq_icl) ||
+            name == @name(ρq_ice) ||
+            name == @name(ρq_sno)
+        ) ? TD.internal_energy_ice : nothing
 
     ᶠρ = p.scratch.ᶠtemp_scalar
     ᶜq = p.scratch.ᶜtemp_scalar
@@ -117,6 +122,7 @@ function vertical_advection_of_water_tendency!(Yₜ, Y, p, t)
         sgs_microphysics_tracers = (
             (@name(q_lcl), @name(ᶜwₗʲs.:(1)), @name(ᶜwₗ)),
             (@name(q_icl), @name(ᶜwᵢʲs.:(1)), @name(ᶜwᵢ)),
+            (@name(q_ice), @name(ᶜwᵢʲs.:(1)), @name(ᶜwᵢ)),
             (@name(q_rai), @name(ᶜwᵣʲs.:(1)), @name(ᶜwᵣ)),
             (@name(q_sno), @name(ᶜwₛʲs.:(1)), @name(ᶜwₛ)),
         )

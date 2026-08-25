@@ -150,8 +150,11 @@ struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
 
 Two-moment warm rain combined with the P3 predicted-particle-properties ice scheme.
 
-Extends `NonEquilibriumMicrophysics2M` with prognostic ice mass, ice
-number, rime mass, and rime volume. Selected by `microphysics_model: "2MP3"`.
+Extends `NonEquilibriumMicrophysics2M` with the prognostic ice mass `ρq_ice`,
+ice number `ρn_ice`, rime mass `ρq_rim`, and rime volume `ρb_rim`. P3 is a
+single-category scheme: `ρq_ice` holds all frozen water, so the scheme carries
+no snow category and replaces the bulk `ρq_icl` of the other schemes rather
+than adding to it. Selected by `microphysics_model: "2MP3"`.
 """
 struct NonEquilibriumMicrophysics2MP3 <: AbstractMicrophysicsModel end
 
@@ -186,8 +189,8 @@ const MoistMicrophysics = Union{
 Strategy for keeping the microphysical tracers nonnegative.
 
 The constrained tracers are the condensate tracers carried by the microphysics
-model (`ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno`); `q_tot` is included as well when
-the `qtot` type parameter is `true`.
+model (`ρq_lcl`, `ρq_icl` or the P3 `ρq_ice`, `ρq_rai`, `ρq_sno`); `q_tot` is
+included as well when the `qtot` type parameter is `true`.
 
 Subtypes:
 

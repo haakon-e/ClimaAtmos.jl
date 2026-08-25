@@ -166,11 +166,12 @@ end
 # Code generation for tracer diagnostics
 # =============================================================================
 
-# Each entry: (short_name, long_name, state_field_symbol, model_types, model_accessor)
+# Each entry: (short_name, long_name, field_models, model_accessor)
 # - short_name: prefix for diagnostic names (e.g., "clw" → "clw_min", "clw_neg_mean", "clw_neg_frac")
 # - long_name: human-readable tracer name for descriptions
-# - state_field_symbol: symbol of the ρq field in state.c (e.g., :ρq_lcl)
-# - model_types: Union of model types that support this diagnostic
+# - field_models: list of (state_field_symbol, model_types) pairs, one per
+#   spelling of the tracer in state.c, since schemes that support the same
+#   diagnostic may name its field differently
 # - model_accessor: expression to get the model from cache.atmos
 
 const MICROPHYSICS_MODELS =
@@ -179,15 +180,36 @@ const MICROPHYSICS_MODELS =
         NonEquilibriumMicrophysics2M,
         NonEquilibriumMicrophysics2MP3,
     }
+# The 1-moment and 2-moment schemes carry the bulk cloud-ice mass `ρq_icl`
+# beside a snow category; P3 carries the single ice mass `ρq_ice`, which holds
+# all frozen water and leaves the scheme with no snow.
+const BULK_ICE_MODELS =
+    Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
 const MOISTURE_MODELS = MoistMicrophysics
 
 const TRACER_DIAGNOSTICS = [
-    # (short_name, long_name, ρq_field, model_types, model_accessor_field)
-    ("clw", "Cloud Liquid Water", :ρq_lcl, MICROPHYSICS_MODELS, :microphysics_model),
-    ("cli", "Cloud Ice", :ρq_icl, MICROPHYSICS_MODELS, :microphysics_model),
-    ("husra", "Rain Specific Humidity", :ρq_rai, MICROPHYSICS_MODELS, :microphysics_model),
-    ("hussn", "Snow Specific Humidity", :ρq_sno, MICROPHYSICS_MODELS, :microphysics_model),
-    ("hus", "Specific Humidity", :ρq_tot, MOISTURE_MODELS, :microphysics_model),
+    # (short_name, long_name, [(ρq_field, model_types), ...], model_accessor_field)
+    (
+        "clw", "Cloud Liquid Water",
+        [(:ρq_lcl, MICROPHYSICS_MODELS)],
+        :microphysics_model,
+    ),
+    (
+        "cli", "Cloud Ice",
+        [(:ρq_icl, BULK_ICE_MODELS), (:ρq_ice, NonEquilibriumMicrophysics2MP3)],
+        :microphysics_model,
+    ),
+    (
+        "husra", "Rain Specific Humidity",
+        [(:ρq_rai, MICROPHYSICS_MODELS)],
+        :microphysics_model,
+    ),
+    (
+        "hussn", "Snow Specific Humidity",
+        [(:ρq_sno, BULK_ICE_MODELS)],
+        :microphysics_model,
+    ),
+    ("hus", "Specific Humidity", [(:ρq_tot, MOISTURE_MODELS)], :microphysics_model),
 ]
 
 # Diagnostic types: (suffix, compute_func, long_name_template, units, comments_template)
@@ -251,7 +273,7 @@ const DIAGNOSTIC_TYPES = [
 ]
 
 # Generate all diagnostic functions and registrations
-for (short_name, long_name, ρq_field, model_types, model_accessor_field) in
+for (short_name, long_name, field_models, model_accessor_field) in
     TRACER_DIAGNOSTICS
 
     for (suffix, compute_func, long_name_prefix, units, comments_prefix) in
@@ -273,9 +295,11 @@ for (short_name, long_name, ρq_field, model_types, model_accessor_field) in
             # Error fallback for unsupported models
             $compute_name(_, _, _, _, model::T) where {T} =
                 error_diagnostic_variable($diag_name, model)
+        end
 
-            # Implementation for supported model types
-            function $compute_name(
+        # One implementation per state-field spelling of the tracer
+        for (ρq_field, model_types) in field_models
+            @eval function $compute_name(
                 out,
                 state,
                 cache,
@@ -287,15 +311,15 @@ for (short_name, long_name, ρq_field, model_types, model_accessor_field) in
                 @. q_field = state.c.$ρq_field / state.c.ρ
                 $compute_func(out, q_field)
             end
-
-            # Register the diagnostic variable
-            add_diagnostic_variable!(
-                short_name = $short_name * $suffix,
-                long_name = $full_long_name,
-                units = $units,
-                comments = $full_comments,
-                compute! = $compute_name,
-            )
         end
+
+        # Register the diagnostic variable
+        @eval add_diagnostic_variable!(
+            short_name = $short_name * $suffix,
+            long_name = $full_long_name,
+            units = $units,
+            comments = $full_comments,
+            compute! = $compute_name,
+        )
     end
 end

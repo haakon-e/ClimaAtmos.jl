@@ -42,8 +42,8 @@ Dispatches on `(microphysics_model, turbconv_model)`:
   - `NonEquilibriumMicrophysics1M`: sources for `ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno`.
   - `NonEquilibriumMicrophysics2M`: sources for `ρq_lcl`, `ρn_lcl`, `ρq_rai`,
     `ρn_rai`, and `ρq_icl`.
-  - `NonEquilibriumMicrophysics2MP3` (non-EDMF only): 2M sources plus P3 collision
-    sources.
+  - `NonEquilibriumMicrophysics2MP3` (non-EDMF only): the same warm-rain sources
+    with the ice mass going to `ρq_ice`, plus P3 collision sources.
 
 Without EDMF, the cached grid-mean tendency `p.precomputed.ᶜmp_tendency` (which
 may already include SGS fluctuations via quadrature) is weighted by `Y.c.ρ`. With
@@ -257,19 +257,26 @@ end
 
 Apply 2M warm-rain tendencies, then add the P3 (cold-phase) collision sources.
 
-First delegates to the `NonEquilibriumMicrophysics2M` method, then adds the
-cached P3 collision rates `p.precomputed.ᶜScoll` to `ρq_lcl`, `ρq_rai`, `ρn_lcl`,
-`ρn_rai`, `ρq_rim`, `ρq_icl`, and `ρb_rim`. The specific rates `∂ₜq_c` and
-`∂ₜq_r` are density-weighted; the remaining `ᶜScoll` rates are volumetric and
+The warm-rain part is the same as for `NonEquilibriumMicrophysics2M`: mass and
+number sources for cloud liquid (`ρq_lcl`, `ρn_lcl`) and rain (`ρq_rai`,
+`ρn_rai`). The ice mass source `dq_ice_dt` goes to the single P3 ice mass
+`ρq_ice` rather than to the bulk `ρq_icl` of the warm-rain scheme. The cached
+P3 collision rates `p.precomputed.ᶜScoll` are then added to `ρq_lcl`, `ρq_rai`,
+`ρn_lcl`, `ρn_rai`, `ρq_rim`, `ρq_ice`, and `ρb_rim`. The specific rates `∂ₜq_c`
+and `∂ₜq_r` are density-weighted; the remaining `ᶜScoll` rates are volumetric and
 added directly. Not available with EDMF.
 """
 function microphysics_tendency!(Yₜ, Y, p, t,
     ::NonEquilibriumMicrophysics2MP3, ::Nothing,
 )
-    (; ᶜScoll) = p.precomputed
+    (; ᶜmp_tendency, ᶜScoll) = p.precomputed
 
     # 2 moment scheme (warm)
-    microphysics_tendency!(Yₜ, Y, p, t, NonEquilibriumMicrophysics2M(), nothing)
+    @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜmp_tendency.dq_lcl_dt
+    @. Yₜ.c.ρn_lcl += Y.c.ρ * ᶜmp_tendency.dn_lcl_dt
+    @. Yₜ.c.ρq_rai += Y.c.ρ * ᶜmp_tendency.dq_rai_dt
+    @. Yₜ.c.ρn_rai += Y.c.ρ * ᶜmp_tendency.dn_rai_dt
+    @. Yₜ.c.ρq_ice += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
 
     # P3 scheme (cold) - collisions
     @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜScoll.∂ₜq_c
@@ -277,7 +284,7 @@ function microphysics_tendency!(Yₜ, Y, p, t,
     @. Yₜ.c.ρn_lcl += ᶜScoll.∂ₜN_c
     @. Yₜ.c.ρn_rai += ᶜScoll.∂ₜN_r
     @. Yₜ.c.ρq_rim += ᶜScoll.∂ₜL_rim
-    @. Yₜ.c.ρq_icl += ᶜScoll.∂ₜL_ice
+    @. Yₜ.c.ρq_ice += ᶜScoll.∂ₜL_ice
     @. Yₜ.c.ρb_rim += ᶜScoll.∂ₜB_rim
     return nothing
 end

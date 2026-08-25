@@ -407,6 +407,9 @@ compute_cli(_, cache, _, ::EquilibriumMicrophysics0M) = cache.precomputed.ᶜq_i
 compute_cli(state, _, _, ::NonEquilibriumMicrophysics) =
     @. lazy(specific(state.c.ρq_icl, state.c.ρ))
 
+compute_cli(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
+    @. lazy(specific(state.c.ρq_ice, state.c.ρ))
+
 add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
     long_name = "Mass Fraction of Cloud Ice",
     standard_name = "mass_fraction_of_cloud_ice_in_air",
@@ -813,6 +816,13 @@ function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics)
     return out
 end
 
+function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics2MP3)
+    out = cache.scratch.ᶠtemp_field_level
+    iw = state.c.ρq_ice
+    Operators.column_integral_definite!(out, iw)
+    return out
+end
+
 add_diagnostic_variable!(short_name = "iwp", units = "kg m^-2",
     long_name = "Ice Water Path",
     standard_name = "atmosphere_mass_content_of_cloud_ice",
@@ -1142,10 +1152,7 @@ compute_swp(state, cache, time) =
 compute_swp(_, _, _, model) = error_diagnostic_variable("swp", model)
 
 function compute_swp(state, cache, _,
-    ::Union{
-        NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    },
+    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
 )
     swp = cache.scratch.ᶠtemp_field_level
     Operators.column_integral_definite!(swp, state.c.ρq_sno)

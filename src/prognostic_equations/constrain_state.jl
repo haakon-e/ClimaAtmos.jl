@@ -70,8 +70,9 @@ Remove negative water tracer masses from the state `Y` in place.
 
 The fallback method is a no-op; the work is done for a
 `TracerNonnegativityConstraint{constrain_qtot}`, which loops over `ρq_lcl`,
-`ρq_rai`, `ρq_icl`, `ρq_sno`, and, only when the type parameter `constrain_qtot`
-is `true`, `ρq_tot`. Two variants:
+`ρq_rai`, the ice mass carried by the scheme (`ρq_icl` and `ρq_sno`, or the P3
+`ρq_ice`), and, only when the type parameter `constrain_qtot` is `true`,
+`ρq_tot`. Two variants:
 
   - `TracerNonnegativityElementConstraint`: clips `ρq` to `[0, max(ρq)]` within each
     spectral element, using `p.numerics.tracer_nonnegativity_limiter` to redistribute
@@ -93,8 +94,8 @@ function tracer_nonnegativity_constraint!(Y, p, t,
     ᶜρq_tot = Y.c.ρq_tot
 
     tracer_mass_names = (
-        @name(ρq_lcl), @name(ρq_rai), @name(ρq_icl), @name(ρq_sno),
-        @name(ρq_tot),
+        @name(ρq_lcl), @name(ρq_rai), @name(ρq_icl), @name(ρq_ice),
+        @name(ρq_sno), @name(ρq_tot),
     )
 
     for name in tracer_mass_names
