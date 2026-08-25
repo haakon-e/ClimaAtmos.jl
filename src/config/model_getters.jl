@@ -1215,19 +1215,12 @@ end
 
 Assemble the `AtmosWater` group from a configuration.
 
-Combines `get_microphysics_model`, `get_cloud_model`, `get_sgs_quadrature`, and
-`get_tracer_nonnegativity_method`, and reads `implicit_microphysics` (which selects
-`Implicit` or `Explicit` microphysics timestepping), `microphysics_substep_callback`
-(which hands the 2-moment tendency cache fill to a once-per-step callback), and
+Combines `get_microphysics_model`, `get_cloud_model`, `get_sgs_quadrature`,
+`get_microphysics_tendency_timestepping` (which reads `implicit_microphysics` and the
+microphysics model), and `get_tracer_nonnegativity_method`, and reads
 `fixed_terminal_velocity` (which selects `FixedTerminalVelocity` with the four fixed
 fall speeds from `params`, or `DiagnosticTerminalVelocity`). Errors when 0-moment
-microphysics is requested without `use_sgs_quadrature`, and warns when the run is
-dry.
-
-Fixed terminal velocities are not implemented for 2-moment microphysics, which
-always sediments at diagnostic fall speeds. Requesting them together warns once
-and falls back to `DiagnosticTerminalVelocity` for every species, rather than
-building a mode the scheme silently ignores.
+microphysics is requested without `use_sgs_quadrature`, and warns when the run is dry.
 """
 function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
     pa = config.parsed_args
@@ -1278,14 +1271,11 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
     terminal_velocity_snow =
         fixed_or_diagnostic(pa["fixed_terminal_velocity_snow"])
 
-    implicit_microphysics = pa["implicit_microphysics"]
-
     return AtmosWater(;
         microphysics_model,
         cloud_model,
-        microphysics_tendency_timestepping = implicit_microphysics ? Implicit() :
-                                             Explicit(),
-        microphysics_substep_callback = pa["microphysics_substep_callback"],
+        microphysics_tendency_timestepping =
+            get_microphysics_tendency_timestepping(pa, microphysics_model),
         tracer_nonnegativity_method = get_tracer_nonnegativity_method(pa),
         sgs_quadrature,
         terminal_velocity_liquid,
@@ -1293,6 +1283,36 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
         terminal_velocity_rain,
         terminal_velocity_snow,
     )
+end
+
+"""
+    get_microphysics_tendency_timestepping(parsed_args, microphysics_model)
+
+Return the [`AbstractTimesteppingMode`](@ref) of the microphysics tendency, from
+`parsed_args["implicit_microphysics"]` and the selected `microphysics_model`.
+
+[`ExplicitStepHeld`](@ref) is the default for `NonEquilibriumMicrophysics2M`, whose bulk
+tendency is the average of a substep march over the outer timestep and is therefore a
+per-step forcing rather than a per-stage rate. Every other microphysics model defaults to
+[`Explicit`](@ref).
+
+`implicit_microphysics = true` is rejected for `NonEquilibriumMicrophysics2M`: because its
+tendency is a substep-averaged explicit forcing, an implicit IMEX split would add no
+microphysics-reaction term to the Jacobian, and implicit substepping, where wanted, lives
+inside the averaging mode in CloudMicrophysics rather than in the IMEX split here.
+"""
+function get_microphysics_tendency_timestepping(parsed_args, microphysics_model)
+    implicit_microphysics = parsed_args["implicit_microphysics"]
+    if implicit_microphysics && microphysics_model isa NonEquilibriumMicrophysics2M
+        error(
+            "`implicit_microphysics = true` is not supported for 2-moment (P3) \
+            microphysics: its substep-averaged tendency is an explicit per-step \
+            forcing. Set `implicit_microphysics: false`.",
+        )
+    end
+    implicit_microphysics && return Implicit()
+    microphysics_model isa NonEquilibriumMicrophysics2M && return ExplicitStepHeld()
+    return Explicit()
 end
 
 """

@@ -91,7 +91,8 @@ Accumulates contributions from:
     `implicit_tendency!`).
   - Surface fluxes, radiation, EDMFX TKE, and chemistry.
   - Microphysics (condensation, precipitation) and surface precipitation, only when
-    `p.atmos.microphysics_tendency_timestepping == Explicit()`.
+    `p.atmos.microphysics_tendency_timestepping` is applied explicitly, i.e. is
+    `Explicit()` or `ExplicitStepHeld()`.
   - Non-orographic and orographic gravity-wave drag.
   - Surface temperature evolution, pressure work, Smagorinsky-Lilly, AMD LES, and
     constant horizontal diffusion.
@@ -202,7 +203,9 @@ NVTX.@annotate function additional_tendency!(Yₜ, Y, p, t)
     chemistry_tendency!(Yₜ, Y, p, t, p.atmos.chemistry_model)
 
     # Unified microphysics tendencies (cloud condensation + precipitation)
-    if p.atmos.microphysics_tendency_timestepping == Explicit()
+    if applies_microphysics_tendency_explicitly(
+        p.atmos.microphysics_tendency_timestepping,
+    )
         microphysics_tendency!(
             Yₜ,
             Y,
@@ -229,7 +232,9 @@ NVTX.@annotate function additional_tendency!(Yₜ, Y, p, t)
     # NOTE: Microphysics tendencies should be applied before calling this function,
     # because precipitation cache is used in this function
     surface_temp_tendency!(Yₜ, Y, p, t, p.atmos.surface.temperature)
-    if p.atmos.microphysics_tendency_timestepping == Explicit()
+    if applies_microphysics_tendency_explicitly(
+        p.atmos.microphysics_tendency_timestepping,
+    )
         surface_precipitation_tendency!(
             Yₜ,
             Y,

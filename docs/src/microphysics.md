@@ -108,6 +108,32 @@ Our strategy is to minimize the effects of those errors.
 
 Microphysical processes can produce large negative tendencies (sinks) for tracer variables. These tendencies are handled through a time-averaged formulation in CloudMicrophysics.jl, in which sink terms are locally linearized and incorporated into the time integration scheme (see [here](https://clima.github.io/CloudMicrophysics.jl/dev/BulkTendencies/)).
 
+### Tendency-cache cadence
+
+The microphysics tendency is written to a cache in `p.precomputed` and applied from
+there, so a second axis sits beside the implicit/explicit split: how often that cache is
+refreshed. The `microphysics_tendency_timestepping` option selects both.
+
+  - `Explicit()` refreshes the cache before every explicit tendency evaluation, so each
+    stage of a step is applied a tendency evaluated at that stage's own state.
+  - `ExplicitStepHeld()` refreshes it at the first evaluation of each step and holds that
+    value across every later stage of the step. The cached tendency is applied exactly as
+    under `Explicit()`; only the refresh cadence differs.
+  - `Implicit()` folds the tendency into the Newton solve, which requires the
+    corresponding Jacobian block.
+
+Holding the cache is the appropriate cadence when the cached tendency is itself an
+average over an inner substep march across the outer timestep, as it is for two-moment
+microphysics with P3 ice. Such a tendency is a per-step forcing rather than a per-stage
+rate: re-marching it from a stage's intermediate state repeats the substep work without
+making the forcing a better estimate of the step's average. Two-moment microphysics
+therefore defaults to `ExplicitStepHeld()`, and every other microphysics model to
+`Explicit()`.
+
+The step boundary is detected by integer step index, `round(Int, t/dt)`, rather than by
+comparing the simulation time against a stored time, so the check does not depend on how
+the time is represented or accumulated.
+
 ### Enforcing physical constraints
 
 Additional corrections are applied through the state-constraint hook

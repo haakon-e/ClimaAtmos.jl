@@ -183,10 +183,12 @@ Limit the cached 2-moment tendency field in place so explicit steps stay positiv
 
 Dispatches on `timestepping`:
 
-  - `Explicit`: scales the coupled liquid pair (`dq_lcl_dt`, `dn_lcl_dt`) and the
-    coupled rain pair (`dq_rai_dt`, `dn_rai_dt`) by their respective
-    `coupled_sink_limit_factor`; the ice entries `dq_ice_dt`, `dq_rim_dt`,
-    `db_rim_dt` pass through unchanged.
+  - `Explicit` and `ExplicitStepHeld`: scale the coupled liquid pair
+    (`dq_lcl_dt`, `dn_lcl_dt`) and the coupled rain pair (`dq_rai_dt`,
+    `dn_rai_dt`) by their respective `coupled_sink_limit_factor`; the ice
+    entries `dq_ice_dt`, `dq_rim_dt`, `db_rim_dt` pass through unchanged. The
+    two modes apply the same limit: they differ in the cadence at which the
+    cache is refreshed, not in how it is limited.
   - `Implicit`: no-op, since the Jacobian provides the stability.
   - `nothing`: no-op.
 
@@ -194,7 +196,13 @@ Mutates `ᶜmp_tendency`; the return value is unused.
 """
 @inline apply_2m_tendency_limits!(ᶜmp_tendency, ::Implicit, args...) = nothing
 @inline function apply_2m_tendency_limits!(
-    ᶜmp_tendency, ::Explicit, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, dt,
+    ᶜmp_tendency,
+    ::Union{Explicit, ExplicitStepHeld},
+    ᶜq_lcl,
+    ᶜn_lcl,
+    ᶜq_rai,
+    ᶜn_rai,
+    dt,
 )
     @. ᶜmp_tendency = _explicit_2m_tendency_limits(
         ᶜmp_tendency, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, dt,

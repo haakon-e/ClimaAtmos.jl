@@ -252,6 +252,13 @@ function precomputed_quantities(Y, atmos)
         )...,
         ᶜstrain_rate_norm = similar(Y.c, FT),
         sfc_conditions = similar(Spaces.level(Y.f, half), SCT),
+        # Step index at which the microphysics tendency cache was last
+        # refreshed, read by `ExplicitStepHeld`; `nothing` before the first
+        # refresh. A step count rather than the time itself, so that the hold
+        # check compares integers instead of accumulated floats. A boxed
+        # reference rather than a Field, so the other timestepping modes pay
+        # only the allocation and never read it.
+        mp_tendency_cache_step = Ref{Union{Nothing, Int}}(nothing),
     )
     # Cloud fraction is used to calculate buoyancy gradient, so we initialize it to 0 here.
     ᶜcloud_fraction = similar(Y.c, FT)
@@ -910,17 +917,34 @@ NVTX.@annotate function set_explicit_precomputed_quantities!(Y, p, t)
         p.atmos.turbconv_model,
     )
     # Compute microphysics sources from grid mean and sub-domains.
-    # Always compute ᶜmp_tendency (and, for 0M, ᶜρ_dq_tot_dt / ᶜρ_de_tot_dt)
-    # here so both are fresh. When microphysics is implicit, the implicit stage
-    # will additionally refresh ᶜρ_dq_tot_dt / ᶜρ_de_tot_dt from the (now-fresh)
-    # ᶜmp_tendency using the current Newton-iterate Y, avoiding the allocating
-    # BMT broadcast.
-    set_microphysics_tendency_cache!(
-        Y,
-        p,
-        p.atmos.microphysics_model,
-        p.atmos.turbconv_model,
-    )
+    # Under `Explicit` and `Implicit`, always compute ᶜmp_tendency (and, for 0M,
+    # ᶜρ_dq_tot_dt / ᶜρ_de_tot_dt) here so both are fresh. When microphysics is
+    # implicit, the implicit stage will additionally refresh ᶜρ_dq_tot_dt /
+    # ᶜρ_de_tot_dt from the (now-fresh) ᶜmp_tendency using the current
+    # Newton-iterate Y, avoiding the allocating BMT broadcast. Under
+    # `ExplicitStepHeld` the cache is refreshed at the first evaluation of each
+    # outer step and held across every later stage of that step.
+    #
+    # The step boundary is detected by integer step index rather than by
+    # comparing `t` against a stored time. `float(t)` converts once, since `t`
+    # may still be an `ITime` here, and `round(Int, float(t) / p.dt)` is the
+    # number of steps since the start of the simulation. `round`, not `floor`:
+    # the representation error in `t` is orders of magnitude smaller than a
+    # step, so rounding recovers the exact step index at a step boundary, where
+    # `floor` could land one step below it.
+    step_held = p.atmos.microphysics_tendency_timestepping isa ExplicitStepHeld
+    step_index = step_held ? round(Int, float(t) / p.dt) : nothing
+    refresh_mp_cache =
+        !step_held || step_index != p.precomputed.mp_tendency_cache_step[]
+    if refresh_mp_cache
+        set_microphysics_tendency_cache!(
+            Y,
+            p,
+            p.atmos.microphysics_model,
+            p.atmos.turbconv_model,
+        )
+        step_held && (p.precomputed.mp_tendency_cache_step[] = step_index)
+    end
     # Compute surface precipitation fluxes (has to be after microphysics_sources_cache
     # because for the 0 moment microphysics it's an integral of the q_tot sink).
     set_precipitation_surface_fluxes!(Y, p, p.atmos.microphysics_model)

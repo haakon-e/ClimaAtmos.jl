@@ -1845,8 +1845,8 @@ struct ReproducibleRestart end
 
 Whether a process is integrated explicitly or implicitly.
 
-Subtypes: `Explicit` and `Implicit`. Used for the `diff_mode` numerics option
-(config key `implicit_diffusion`) and for
+Subtypes: `Explicit`, `ExplicitStepHeld` and `Implicit`. Used for the
+`diff_mode` numerics option (config key `implicit_diffusion`) and for
 `microphysics_tendency_timestepping` (config key `implicit_microphysics`).
 """
 abstract type AbstractTimesteppingMode end
@@ -1859,6 +1859,28 @@ Integrate the process explicitly, as part of the remaining tendency.
 struct Explicit <: AbstractTimesteppingMode end
 
 """
+    ExplicitStepHeld
+
+Integrate the process explicitly, as [`Explicit`](@ref) does, but refresh its
+tendency cache only once per outer step instead of once per stage.
+
+The tendency contributes to `remaining_tendency!` at every stage and never
+enters the implicit Newton solve, exactly as under `Explicit`. The difference is
+upstream of that, in when `set_microphysics_tendency_cache!` recomputes the
+cached tendency: under `Explicit` it is recomputed before every explicit
+tendency evaluation, so each stage of a step is applied a tendency evaluated at
+that stage's own state, while under `ExplicitStepHeld` it is recomputed at the
+first evaluation of a step and every later stage of that step is applied the
+identical held value.
+
+Intended for a microphysics tendency that is itself the average of a substep
+march over the outer timestep: such a tendency is a per-step forcing rather than
+a per-stage rate, and re-marching it from each stage's intermediate state costs
+the substep work again without making the forcing more accurate.
+"""
+struct ExplicitStepHeld <: AbstractTimesteppingMode end
+
+"""
     Implicit
 
 Integrate the process implicitly, as part of the Newton solve, which requires a
@@ -1866,6 +1888,23 @@ corresponding Jacobian block.
 """
 struct Implicit <: AbstractTimesteppingMode end
 Base.broadcastable(x::AbstractTimesteppingMode) = tuple(x)
+
+"""
+    applies_microphysics_tendency_explicitly(mode)
+
+Whether `mode` contributes the microphysics tendency to `remaining_tendency!`,
+as opposed to the implicit Newton solve.
+
+`true` for [`Explicit`](@ref) and [`ExplicitStepHeld`](@ref), `false` for
+[`Implicit`](@ref). The two explicit modes differ only in the cadence at which
+the tendency cache is refreshed (see [`ExplicitStepHeld`](@ref)), not in how the
+cached tendency is applied, so every consumer that asks "is this applied
+explicitly?" asks it through this predicate rather than by comparing against
+`Explicit()`.
+"""
+applies_microphysics_tendency_explicitly(::Explicit) = true
+applies_microphysics_tendency_explicitly(::ExplicitStepHeld) = true
+applies_microphysics_tendency_explicitly(::Implicit) = false
 
 """
     QuasiMonotoneLimiter
@@ -2233,12 +2272,8 @@ Group of moisture, cloud, and microphysics choices inside an
 
   - `microphysics_model`: An `AbstractMicrophysicsModel`; `DryModel()` by default.
   - `cloud_model`: An `AbstractCloudModel`; `QuadratureCloud()` by default.
-  - `microphysics_tendency_timestepping`: `Explicit()`, `Implicit()`, or
-    `nothing` when there is no microphysics.
-  - `microphysics_substep_callback`: Whether a once-per-step callback owns the
-    2-moment microphysics tendency cache. When it does, the per-stage fill is
-    skipped and the IMEX loop sees one substep-averaged explicit forcing for the
-    whole step instead of a fresh one per Runge-Kutta stage; `false` by default.
+  - `microphysics_tendency_timestepping`: `Explicit()`, `ExplicitStepHeld()`,
+    `Implicit()`, or `nothing` when there is no microphysics.
   - `tracer_nonnegativity_method`: `nothing`, or a `TracerNonnegativityMethod`.
   - `sgs_quadrature`: `nothing`, or an `SGSQuadrature` used to integrate cloud
     and microphysics quantities over the subgrid-scale distribution.
@@ -2675,8 +2710,7 @@ The default AtmosModel provides:
 
   - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M()
   - `cloud_model`: GridScaleCloud(), QuadratureCloud()
-  - `microphysics_tendency_timestepping`: Explicit(), Implicit()
-  - `microphysics_substep_callback`: Bool (fill the 2M tendency cache once per step)
+  - `microphysics_tendency_timestepping`: Explicit(), ExplicitStepHeld(), Implicit()
   - `sgs_quadrature`: nothing or SGSQuadrature (subgrid-scale quadrature for microphysics tendencies)
   - `terminal_velocity_liquid`: FixedTerminalVelocity (default) or DiagnosticTerminalVelocity
   - `terminal_velocity_ice`: FixedTerminalVelocity (default) or DiagnosticTerminalVelocity

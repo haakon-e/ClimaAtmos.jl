@@ -55,3 +55,45 @@ import ClimaAtmos as CA
         FT,
     )
 end
+
+@testset "Microphysics tendency timestepping" begin
+    pa(model, implicit) =
+        CA.AtmosConfig(
+            Dict(
+                "microphysics_model" => model,
+                "implicit_microphysics" => implicit,
+            ),
+            job_id = "test_mp_timestepping_$(model)_$(implicit)",
+        ).parsed_args
+
+    # ExplicitStepHeld is the default for two-moment (P3) microphysics, whose
+    # tendency is a substep-averaged per-step forcing.
+    model_2m = CA.get_microphysics_model(pa("2M", false))
+    @test CA.get_microphysics_tendency_timestepping(pa("2M", false), model_2m) ==
+          CA.ExplicitStepHeld()
+
+    # Every other microphysics model keeps Explicit().
+    for model_name in ("dry", "0M", "1M")
+        model = CA.get_microphysics_model(pa(model_name, false))
+        @test CA.get_microphysics_tendency_timestepping(
+            pa(model_name, false),
+            model,
+        ) == CA.Explicit()
+    end
+
+    # implicit_microphysics = true is honored for a model that supports it.
+    model_1m = CA.get_microphysics_model(pa("1M", true))
+    @test CA.get_microphysics_tendency_timestepping(pa("1M", true), model_1m) ==
+          CA.Implicit()
+
+    # implicit_microphysics = true is rejected for two-moment (P3) microphysics.
+    @test_throws ErrorException CA.get_microphysics_tendency_timestepping(
+        pa("2M", true),
+        model_2m,
+    )
+
+    # Both explicit modes are applied through the remaining tendency.
+    @test CA.applies_microphysics_tendency_explicitly(CA.Explicit())
+    @test CA.applies_microphysics_tendency_explicitly(CA.ExplicitStepHeld())
+    @test !CA.applies_microphysics_tendency_explicitly(CA.Implicit())
+end

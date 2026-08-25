@@ -391,8 +391,26 @@ helpers selected by the active microphysics and turbulence-convection models.
     (`atmos.edmfx_model.filter isa Val{true}`); it is itself a no-op for models
     without prognostic mass-flux subdomains, such as `EDOnlyEDMFX`.
 
-Mutates `Y`; returns `nothing`. Called from `constrain_state!` after each
-timestepper stage.
+Mutates `Y`; returns `nothing`. Called from `constrain_state!`.
+
+# Cadence contract
+
+**Every clip below runs at the cadence of `constrain_state!`, which the
+`update_constrain_state_every` configuration option sets to the end of each step by
+default. A consumer that reads these fields per stage - anything inside the implicit
+solve - sees values these clips have not touched yet, and has to be robust to them on
+its own.**
+
+That is a property of *when* this stage runs rather than of what it covers, so extending
+the coverage here does not help such a consumer: widening a clip protects the state
+between steps, and cannot protect an expression evaluated between two clips.
+
+What works instead is making the consumer safe by construction.
+`set_precipitation_velocities!` weights its subdomain averages with one non-negative
+weight in both the numerator and the denominator, so the result is a convex combination
+and stays bounded by the subdomain values whatever the inputs do, rather than relying on
+those inputs having been sanitized. Prefer that shape when adding a per-stage consumer of
+subdomain fields.
 """
 function enforce_physical_constraints!(Y, p, t, atmos::AtmosModel)
     # Grid-mean microphysics: non-negativity + condensate ≤ total moisture.
