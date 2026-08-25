@@ -106,7 +106,9 @@ a field of the mode, so it is threaded separately from the model.
 function get_microphysics_tendency_mode_2m(parsed_args)
     BMT = CM.BulkMicrophysicsTendencies
     mode_name = parsed_args["microphysics_averaging_mode"]
-    if mode_name in ("manual", "linearized")
+    if mode_name == "linearized"
+        BMT.rosenbrock_manual_temperature()
+    elseif mode_name == "manual"
         BMT.rosenbrock_manual()
     elseif mode_name == "exact"
         BMT.rosenbrock_exact()
