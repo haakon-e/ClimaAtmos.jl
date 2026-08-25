@@ -5,6 +5,7 @@
 import CloudMicrophysics.MicrophysicsNonEq as CMNe
 import CloudMicrophysics.Microphysics1M as CM1
 import CloudMicrophysics.Microphysics2M as CM2
+import CloudMicrophysics.P3Scheme as CMP3
 import CloudMicrophysics.BulkMicrophysicsTendencies as BMT
 
 import Thermodynamics as TD
@@ -84,9 +85,9 @@ Update the grid-mean precipitation terminal velocities and cloud sedimentation
 velocities, and their contributions to total water and energy advection.
 
 Dispatches on `microphysics_model` (`NonEquilibriumMicrophysics1M`,
-`NonEquilibriumMicrophysics2M`) and, for the
-1M and 2M schemes, on `turbconv_model::PrognosticEDMFX`; the default method
-zeroes the advection contributions. Returns `nothing`.
+`NonEquilibriumMicrophysics2M`) and, for the 1M scheme, on
+`turbconv_model::PrognosticEDMFX`; the default method zeroes the advection
+contributions. Returns `nothing`.
 
 Mutates in `p.precomputed`: the velocity fields available for the scheme (`ᶜwₗ`,
 `ᶜwᵢ`, `ᶜwᵣ`, the snow velocity `ᶜwₛ` for the schemes that carry a snow
@@ -102,6 +103,86 @@ function set_precipitation_velocities!(Y, p, _, _)
     (; ᶜwₜqₜ, ᶜwₕhₜ) = p.precomputed
     @. ᶜwₜqₜ = Geometry.WVector(0)
     @. ᶜwₕhₜ = Geometry.WVector(0)
+    return nothing
+end
+
+"""
+    P3_LOGλ_ABSENT
+
+The value written into the cached P3 slope `logλ` where the ice pair is absent,
+so that the shape solve is never asked for the shape of a population that does
+not exist.
+
+No consumer reads it. Every consumer reaches `logλ` through
+`size_distribution(state, logλ)`, whose `log_N₀ = get_logN₀(ρn_ice, μ, logλ)`
+scales with `ρn_ice`, so at `ρn_ice = 0` the distribution is identically zero
+and every rate built on it vanishes whatever `logλ` says. The two fall speeds
+form a mean rather than an integral of the distribution, and are guarded on
+presence in CloudMicrophysics.
+
+The value is the lower bound of the shape solve's search bracket, which is what
+the unmasked solver returned at an empty state, so masking is inert on empty
+cells. It lies inside `[logλ_min, logλ_max]`, so a consumer that clamps stays
+valid.
+"""
+const P3_LOGλ_ABSENT = 2
+
+"""
+    p3_ice_present(ρn_ice)
+
+Whether the P3 ice pair is present in a cell, keyed on ice number.
+
+A population is present when it has particles, not when it has mass: mass
+without number is a degenerate state whose shape is not defined, and asking for
+it is what the presence mask avoids.
+
+The plain `> 0` test is correct here because the host fields are plain floats.
+Inside a differentiated closure it would not be, because a `Dual` zero can carry
+live partials; `Utilities.guarded_quotient` in CloudMicrophysics exists for that
+case, which is why this predicate is spelled out separately rather than shared
+with it.
+"""
+@inline p3_ice_present(ρn_ice) = ρn_ice > zero(ρn_ice)
+
+"""
+    set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
+
+Refresh the cached P3 size-distribution slope `logλ` from the current state `Y`.
+Returns `nothing`; the default method is a no-op.
+
+Writes `p.precomputed.ᶜlogλ` on the grid-mean path. The slope is built from the
+regularized `CMP3.state_from_prognostic`, which is the state the bulk
+microphysics tendency path constructs internally, and it is masked on
+[`p3_ice_present`](@ref): cells without ice keep [`P3_LOGλ_ABSENT`](@ref)
+instead of a solve for a population that does not exist.
+
+The cached slope is a warm-start guess and a consistency record for the
+velocity fill, never physics truth: nothing downstream may treat it as the
+authoritative shape of the ice distribution, because the tendency evaluation
+refreshes the shape from its own marched state and can return with a different
+one.
+"""
+set_p3_logλ!(Y, p, _, _) = nothing
+function set_p3_logλ!(Y, p, ::NonEquilibriumMicrophysics2M, _)
+    (; ᶜlogλ) = p.precomputed
+    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
+    p3_ice = CAP.microphysics_2m_params(p.params).ice
+    ᶜstate_p3 = @. lazy(
+        CMP3.state_from_prognostic(
+            p3_ice.scheme,
+            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+        ),
+    )
+    # The broadcast stays one kernel and the branch is uniform per cell, so the
+    # mask costs no warp divergence. `eltype(ᶜlogλ)` is hoisted out and
+    # interpolated with `$`: written inline, `@.` would dot it into
+    # `eltype.(ᶜlogλ)`, reading the very field this assigns to.
+    ᶜlogλ_absent = eltype(ᶜlogλ)(P3_LOGλ_ABSENT)
+    @. ᶜlogλ = ifelse(
+        p3_ice_present(max(0, ρn_ice)),
+        CMP3.get_distribution_logλ(ᶜstate_p3),
+        $ᶜlogλ_absent,
+    )
     return nothing
 end
 function set_precipitation_velocities!(
@@ -517,20 +598,44 @@ function set_precipitation_velocities!(
 
     return nothing
 end
+"""
+    _p3_ice_velocity_number_weighted(velocity_params, ρₐ, state, logλ, quad)
+    _p3_ice_velocity_mass_weighted(velocity_params, ρₐ, state, logλ, quad)
+
+Compute the number-weighted and mass-weighted P3 ice terminal velocities, taking
+the size-distribution quadrature rule `quad` as a positional argument.
+
+A keyword argument is unavailable here: broadcasting a keyword call wraps the
+function in a closure over `Base.Pairs`, whose keyword names are a
+`Tuple{Symbol}` and therefore not a bitstype, which the ClimaCore `copyto!`
+kernel rejects. `Quadratures.GaussLegendre` itself is a bitstype, so passing it
+positionally is enough.
+"""
+@inline _p3_ice_velocity_number_weighted(
+    velocity_params, ρₐ, state, logλ, quad,
+) = CMP3.ice_terminal_velocity_number_weighted(
+    velocity_params, ρₐ, state, logλ; quad,
+)
+@inline _p3_ice_velocity_mass_weighted(
+    velocity_params, ρₐ, state, logλ, quad,
+) = CMP3.ice_terminal_velocity_mass_weighted(
+    velocity_params, ρₐ, state, logλ; quad,
+)
+
 function set_precipitation_velocities!(
-    Y, p, ::NonEquilibriumMicrophysics2M, _,
+    Y, p, microphysics_model::NonEquilibriumMicrophysics2M, turbconv_model,
 )
     ## liquid quantities (2M warm rain)
     (; ᶜwₗ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
     (; ᶜΦ) = p.core
 
     (; ρ, ρq_lcl, ρn_lcl, ρq_rai, ρn_rai) = Y.c
-    params_2mp3 = CAP.microphysics_2mp3_params(p.params)
+    cm2p = CAP.microphysics_2m_params(p.params)
     thp = CAP.thermodynamics_params(p.params)
     cmc = CAP.microphysics_cloud_params(p.params)
 
     # Access 2M warm rain params from unified container
-    sb = params_2mp3.warm_rain.seifert_beheng
+    sb = cm2p.warm_rain.seifert_beheng
     rtv = cmc.Ch2022.rain  # Rain terminal velocity from cloud_params
 
     # Number- and mass weighted rain terminal velocity [m/s]
@@ -559,21 +664,25 @@ function set_precipitation_velocities!(
     (; ᶜwᵢ) = p.precomputed
 
     # P3 ice params from unified container
-    p3_ice = params_2mp3.ice
+    p3_ice = cm2p.ice
 
-    # Number- and mass weighted ice terminal velocity [m/s]
-    # Calculate terminal velocities
+    # Refresh the P3 slope `ᶜlogλ` from the current `Y`, then build the P3 state
+    # through the regularized `state_from_prognostic`, which projects the rime
+    # pair onto its admissible cone. Taking the raw ratios `ρq_rim / ρq_ice` and
+    # `ρq_rim / ρb_rim` instead is 0/0 wherever the ice pair is absent, and the
+    # resulting NaN rime density poisons both the slope and the fall speeds.
     (; ᶜlogλ, ᶜwnᵢ) = p.precomputed
-    use_aspect_ratio = true  # TODO: Make a config option
-    ᶜF_rim = @. lazy(ρq_rim / ρq_ice)
-    ᶜρ_rim = @. lazy(ρq_rim / ρb_rim)
-    ᶜstate_p3 = @. lazy(CMP3.P3State(p3_ice.scheme,
-        max(0, ρq_ice), max(0, ρn_ice), ᶜF_rim, ᶜρ_rim,
-    ))
-    @. ᶜlogλ = CMP3.get_distribution_logλ(ᶜstate_p3)
-    args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ)
-    @. ᶜwnᵢ = CMP3.ice_terminal_velocity_number_weighted(args...; use_aspect_ratio)
-    @. ᶜwᵢ = CMP3.ice_terminal_velocity_mass_weighted(args...; use_aspect_ratio)
+    set_p3_logλ!(Y, p, microphysics_model, turbconv_model)
+    ᶜstate_p3 = @. lazy(
+        CMP3.state_from_prognostic(
+            p3_ice.scheme,
+            max(0, ρq_ice), max(0, ρn_ice), max(0, ρq_rim), max(0, ρb_rim),
+        ),
+    )
+    # Number- and mass weighted ice terminal velocity [m/s]
+    args = (p3_ice.terminal_velocity, ρ, ᶜstate_p3, ᶜlogλ, p3_ice.quad)
+    @. ᶜwnᵢ = _p3_ice_velocity_number_weighted(args...)
+    @. ᶜwᵢ = _p3_ice_velocity_mass_weighted(args...)
 
     # compute their contributions to energy and total water advection
     @. ᶜwₜqₜ = Geometry.WVector(ᶜwₗ * ρq_lcl + ᶜwᵢ * ρq_ice + ᶜwᵣ * ρq_rai) / ρ
@@ -683,7 +792,7 @@ Writes `p.precomputed.ᶜmp_tendency` on the non-EDMF path, and
 `PrognosticEDMFX` path. For `EquilibriumMicrophysics0M`, the density-weighted
 sources `ᶜρ_dq_tot_dt` and `ᶜρ_de_tot_dt` are also written here; for the other
 schemes the density weighting is applied at tendency-evaluation time in
-`tendency.jl`. The 2M+P3 method additionally writes `ᶜScoll`.
+`tendency.jl`.
 
 **Dispatch table** (`microphysics_model` × `turbconv_model`):
 
@@ -693,7 +802,6 @@ schemes the density weighting is applied at tendency-evaluation time in
 | 0M       | grid-mean (± SGS quad) | EDMF-weighted    |
 | 1M       | grid-mean (± SGS quad) | EDMF-weighted    |
 | 2M       | grid-mean              | EDMF-weighted    |
-| 2MP3     | grid-mean (no EDMF)    | —                |
 
 **Non-EDMF path** computes microphysics on the grid-mean state, with an optional sum over
 SGS quadrature points (controlled by `p.atmos.sgs_quadrature`) to sample subgrid variability.
@@ -941,7 +1049,6 @@ end
 ### 2-moment + P3 microphysics
 ###
 
-
 function set_microphysics_tendency_cache!(
     Y, p, ::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
 )
@@ -1040,10 +1147,10 @@ function set_microphysics_tendency_cache!(
     Y, p, ::NonEquilibriumMicrophysics2M, _,
 )
     (; dt) = p
-    (; ᶜT, ᶜmp_tendency, ᶜScoll, ᶜlogλ) = p.precomputed
+    (; ᶜT, ᶜp, ᶜu, ᶜmp_tendency, ᶜlogλ) = p.precomputed
 
     # get thermodynamics and microphysics params
-    params_2mp3 = CAP.microphysics_2mp3_params(p.params)
+    cm2p = CAP.microphysics_2m_params(p.params)
     thp = CAP.thermodynamics_params(p.params)
 
     # Get specific quantities (warm rain)
@@ -1058,9 +1165,8 @@ function set_microphysics_tendency_cache!(
     ᶜb_rim = @. lazy(specific(Y.c.ρb_rim, Y.c.ρ))
 
     # Compute microphysics tendency
-    # TODO - looks like aerosol activation is missing
     @. ᶜmp_tendency = BMT.bulk_microphysics_tendencies(
-        BMT.Microphysics2Moment(), params_2mp3, thp, Y.c.ρ, ᶜT,
+        BMT.Microphysics2Moment(), cm2p, thp, Y.c.ρ, ᶜT,
         ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, ᶜq_ice, ᶜn_ice, ᶜq_rim, ᶜb_rim, ᶜlogλ,
     )
     # Apply coupled limiting directly
@@ -1078,9 +1184,37 @@ function set_microphysics_tendency_cache!(
     @. ᶜmp_tendency.dn_lcl_dt *= ᶜf_liq
     @. ᶜmp_tendency.dq_rai_dt *= ᶜf_rai
     @. ᶜmp_tendency.dn_rai_dt *= ᶜf_rai
-    # TODO - unify the P3 logic with mp_tendency
-    @. ᶜScoll.dq_rim_dt = ᶜmp_tendency.dq_rim_dt
-    @. ᶜScoll.db_rim_dt = ᶜmp_tendency.db_rim_dt
+
+    # Aerosol activation based on ARG 2000. Requires prescribed aerosols.
+    # TODO - should be part of BMT
+    # TODO - also only acting on grid mean
+    if hasproperty(p, :tracers) &&
+       hasproperty(p.tracers, :prescribed_aerosols_field)
+
+        # Get aerosol parameters and vertical velocity
+        pap = p.params.prescribed_aerosol_params
+        acp = CAP.microphysics_cloud_params(p.params).activation
+        ᶜw = @. lazy(w_component(Geometry.WVector(ᶜu)))
+
+        # Get prescribed aerosol concentrations
+        seasalt_num = p.scratch.ᶜtemp_scalar
+        seasalt_mean_radius = p.scratch.ᶜtemp_scalar_2
+        sulfate_num = p.scratch.ᶜtemp_scalar_3
+        compute_prescribed_aerosol_properties!(
+            seasalt_num, seasalt_mean_radius, sulfate_num,
+            p.tracers.prescribed_aerosols_field, pap,
+        )
+        # Compute aerosol activation
+        @. ᶜmp_tendency.dn_lcl_dt +=
+            aerosol_activation_sources(
+                acp, seasalt_num, seasalt_mean_radius, sulfate_num,
+                specific(Y.c.ρq_tot, Y.c.ρ),
+                specific(Y.c.ρq_lcl + Y.c.ρq_rai, Y.c.ρ),
+                specific(Y.c.ρq_ice, Y.c.ρ),
+                specific(Y.c.ρn_lcl + Y.c.ρn_rai, Y.c.ρ),
+                Y.c.ρ, ᶜw, cm2p, thp, ᶜT, ᶜp, dt, (pap,),
+            )
+    end
     return nothing
 end
 
@@ -1096,8 +1230,9 @@ sign convention is upward-positive, so all three are negative when precipitation
 reaches the surface.
 
 `surface_snow_flux` carries every frozen species that reaches the surface, not
-only the snow category: cloud ice and snow for the bulk schemes, and the single
-P3 ice mass for the P3 scheme, which represents all frozen water. Downstream
+only the snow category: cloud ice and snow for the 1-moment scheme, and the
+single P3 ice mass for the 2-moment scheme, which represents all frozen water.
+Downstream
 consumers, including the coupler, read it as the total frozen-precipitation
 flux.
 
@@ -1106,10 +1241,13 @@ Dispatch on `microphysics_model`:
   - `EquilibriumMicrophysics0M`: the fluxes are column integrals of the
     density-weighted `q_tot` sink `ᶜρ_dq_tot_dt`, partitioned into rain and snow by
     the freezing temperature.
-  - `NonEquilibriumMicrophysics1M` and `NonEquilibriumMicrophysics2M`: the fluxes
-    are evaluated at the bottom cell face from the level-1 specific humidities and
-    terminal velocities (`ᶜwᵣ`, `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted
-    extrapolation of density to the surface. Uses `p.scratch` scalars.
+  - `NonEquilibriumMicrophysics1M`: the fluxes are evaluated at the bottom cell
+    face from the level-1 specific humidities and terminal velocities (`ᶜwᵣ`,
+    `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted extrapolation of density to
+    the surface. Uses `p.scratch` scalars.
+  - `NonEquilibriumMicrophysics2M`: the same bottom-face evaluation over the
+    three sedimenting mass categories of the scheme (`ρq_rai`, `ρq_lcl`,
+    `ρq_ice`); `ρn_ice`, `ρq_rim`, and `ρb_rim` are not yet accounted for.
   - Default: no-op.
 
 Must be called after `set_microphysics_tendency_cache!` (0M needs the column

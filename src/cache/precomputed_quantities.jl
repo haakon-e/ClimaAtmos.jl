@@ -139,6 +139,24 @@ function implicit_precomputed_quantities(Y, atmos)
 end
 
 """
+    filled_similar(Y_c, T, value)
+
+`similar` with an explicit initial value, for cache fields whose writer does not
+run in every configuration.
+
+`similar` leaves memory uninitialized, which is correct for a field that
+something always fills before anything reads it. A field written only on some
+dispatch paths is not in that position, and its safety would then rest entirely
+on the unwritten grid-mean consumers being shadowed by per-subdomain ones. An
+initial value costs one fill at setup and removes that dependence.
+"""
+function filled_similar(Y_c, ::Type{T}, value) where {T}
+    f = similar(Y_c, T)
+    fill!(parent(f), value)
+    return f
+end
+
+"""
     precomputed_quantities(Y, atmos)
 
 Allocate all precomputed quantities, i.e., the contents of `p.precomputed`.
@@ -157,14 +175,12 @@ TODO: Reduce the number of cached values by computing them on the fly.
 """
 function precomputed_quantities(Y, atmos)
     FT = eltype(Y)
-    # TEMPORARY: 2M and 2M+P3 microphysics are broken under the
-    # CloudMicrophysics 0.37 compat bump (missing required `q_tot` arg in - block
-    # them here until that's fixed. Remove this assertion once compatibility
-    # is restored.
+    # TEMPORARY: 2-moment microphysics is broken under the CloudMicrophysics
+    # 0.37 compat bump (missing required `q_tot` arg) - block it here until
+    # that's fixed. Remove this assertion once compatibility is restored.
     @assert !(
-        atmos.microphysics_model isa
-        NonEquilibriumMicrophysics2M
-    ) "2M and 2M+P3 microphysics are temporarily disabled: incompatible with CloudMicrophysics 0.37 pending a fix."
+        atmos.microphysics_model isa NonEquilibriumMicrophysics2M
+    ) "2-moment microphysics is temporarily disabled: incompatible with CloudMicrophysics 0.37 pending a fix."
     @assert !(atmos.microphysics_model isa DryModel) ||
             !(atmos.turbconv_model isa PrognosticEDMFX)
     @assert isnothing(atmos.turbconv_model) ||
@@ -306,9 +322,9 @@ function precomputed_quantities(Y, atmos)
             ᶜwₛ = similar(Y.c, FT),
             ᶜmp_tendency = similar(Y.c, MP1_NT),
         )
-    elseif atmos.microphysics_model isa
-           NonEquilibriumMicrophysics2M
-        # 2-moment microphysics
+    elseif atmos.microphysics_model isa NonEquilibriumMicrophysics2M
+        # 2-moment warm rain with P3 ice. The scheme has no snow category, and
+        # therefore no `ᶜwₛ`: its single ice mass `ρq_ice` sediments with `ᶜwᵢ`.
         precipitation_quantities = (;
             ᶜwₗ = similar(Y.c, FT),
             ᶜwᵢ = similar(Y.c, FT),
@@ -316,26 +332,15 @@ function precomputed_quantities(Y, atmos)
             ᶜwₙₗ = similar(Y.c, FT),
             ᶜwₙᵣ = similar(Y.c, FT),
             ᶜmp_tendency = similar(Y.c, MP23_NT),
+            # ice quantities (P3)
+            ᶜwnᵢ = similar(Y.c, FT),
+            # Filled with the absent sentinel rather than left uninitialized,
+            # and with the same constant `set_p3_logλ!` writes where the ice
+            # pair is absent rather than a literal that could drift from it.
+            # Inside `[logλ_min, logλ_max]`, so a consumer that clamps stays
+            # valid.
+            ᶜlogλ = filled_similar(Y.c, FT, FT(P3_LOGλ_ABSENT)),
         )
-        if atmos.microphysics_model isa NonEquilibriumMicrophysics2M
-            # Add the ice quantities of the P3 scheme. It has no snow
-            # category, and therefore no `ᶜwₛ`: its single ice mass `ρq_ice`
-            # sediments with `ᶜwᵢ`.
-            precipitation_quantities = (;
-                precipitation_quantities...,
-                ᶜwnᵢ = similar(Y.c, FT),
-                ᶜlogλ = similar(Y.c, FT),
-                ᶜScoll = similar(Y.c,
-                    @NamedTuple{
-                        ∂ₜq_c::FT, ∂ₜq_r::FT, ∂ₜN_c::FT, ∂ₜN_r::FT,
-                        ∂ₜL_rim::FT, ∂ₜL_ice::FT, ∂ₜB_rim::FT,
-                    }
-                ),
-            )
-        else
-            precipitation_quantities =
-                (; precipitation_quantities..., ᶜwₛ = similar(Y.c, FT))
-        end
     else
         precipitation_quantities = (;)
     end
@@ -783,7 +788,7 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
             if microphysics_model isa NonEquilibriumMicrophysics2M
                 # The single P3 ice mass already holds all frozen water.
                 @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
-            else  # NonEquilibriumMicrophysics1M or NonEquilibriumMicrophysics2M
+            else  # NonEquilibriumMicrophysics1M
                 @. ᶜq_ice = max(
                     0,
                     specific(Y.c.ρq_icl, Y.c.ρ) + specific(Y.c.ρq_sno, Y.c.ρ),

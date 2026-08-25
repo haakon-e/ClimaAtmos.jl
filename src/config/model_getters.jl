@@ -1133,6 +1133,11 @@ Combines `get_microphysics_model`, `get_cloud_model`, `get_sgs_quadrature`, and
 (which selects `FixedTerminalVelocity` with the four fixed fall speeds from `params`,
 or `DiagnosticTerminalVelocity`). Errors when 0-moment microphysics is requested
 without `use_sgs_quadrature`, and warns when the run is dry.
+
+Fixed terminal velocities are not implemented for 2-moment microphysics, which
+always sediments at diagnostic fall speeds. Requesting them together warns once
+and falls back to `DiagnosticTerminalVelocity` for every species, rather than
+building a mode the scheme silently ignores.
 """
 function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
     pa = config.parsed_args
@@ -1151,18 +1156,37 @@ function AtmosWater(config::AtmosConfig, params, ::Type{FT}) where {FT}
 
     cloud_model = get_cloud_model(pa, params)
 
+    # Fixed-velocity sedimentation is implemented for the 1-moment species
+    # only; the 2-moment scheme always sediments at diagnostic fall speeds.
+    supports_fixed_velocity =
+        !(microphysics_model isa NonEquilibriumMicrophysics2M)
+    fixed_velocity_requested = any((
+        pa["fixed_terminal_velocity_liquid"],
+        pa["fixed_terminal_velocity_ice"],
+        pa["fixed_terminal_velocity_rain"],
+        pa["fixed_terminal_velocity_snow"],
+    ))
+    if fixed_velocity_requested && !supports_fixed_velocity
+        @warn(
+            "Fixed terminal velocities are not implemented for \
+             NonEquilibriumMicrophysics2M, which always uses diagnostic \
+             terminal velocities. Ignoring the fixed_terminal_velocity_* \
+             settings.",
+            maxlog = 1
+        )
+    end
+    fixed_or_diagnostic(fixed) =
+        fixed && supports_fixed_velocity ? FixedTerminalVelocity() :
+        DiagnosticTerminalVelocity()
+
     terminal_velocity_liquid =
-        pa["fixed_terminal_velocity_liquid"] ?
-        FixedTerminalVelocity() : DiagnosticTerminalVelocity()
+        fixed_or_diagnostic(pa["fixed_terminal_velocity_liquid"])
     terminal_velocity_ice =
-        pa["fixed_terminal_velocity_ice"] ?
-        FixedTerminalVelocity() : DiagnosticTerminalVelocity()
+        fixed_or_diagnostic(pa["fixed_terminal_velocity_ice"])
     terminal_velocity_rain =
-        pa["fixed_terminal_velocity_rain"] ?
-        FixedTerminalVelocity() : DiagnosticTerminalVelocity()
+        fixed_or_diagnostic(pa["fixed_terminal_velocity_rain"])
     terminal_velocity_snow =
-        pa["fixed_terminal_velocity_snow"] ?
-        FixedTerminalVelocity() : DiagnosticTerminalVelocity()
+        fixed_or_diagnostic(pa["fixed_terminal_velocity_snow"])
 
     implicit_microphysics = pa["implicit_microphysics"]
 

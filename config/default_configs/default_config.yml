@@ -216,7 +216,7 @@ dt_save_state_to_disk:
   help: "Time between saving the state to disk. Examples: [`10secs`, `1hours`, `1months`, `Inf` (do not save, default)]"
   value: "Inf"
 microphysics_model:
-  help: "Microphysics model [`dry` (default), `0M`, `1M`, `2M`, `2MP3`]"
+  help: "Microphysics model [`dry` (default), `0M`, `1M`, `2M`]"
   value: "dry"
 divergence_damping_factor:
   help: "Divergence damping factor"
@@ -267,16 +267,16 @@ microphysics_n_substeps_quadrature:
   help: "Number of susbteps for time averaging bulk microphysics tendencies with subgrid-scale quadrature. Default: 2"
   value: 2
 fixed_terminal_velocity_liquid:
-  help: "Use fixed terminal velocity for cloud liquid sedimentation [`true` (default), `false`]"
+  help: "Use fixed terminal velocity for cloud liquid sedimentation [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true
 fixed_terminal_velocity_ice:
-  help: "Use fixed terminal velocity for cloud ice sedimentation [`true` (default), `false`]"
+  help: "Use fixed terminal velocity for cloud ice sedimentation [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true
 fixed_terminal_velocity_rain:
-  help: "Use fixed terminal velocity for rain sedimentation [`true`, `false` (default)]"
+  help: "Use fixed terminal velocity for rain sedimentation [`true`, `false` (default)]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: false
 fixed_terminal_velocity_snow:
-  help: "Use fixed terminal velocity for snow sedimentation [`true` (default), `false`]"
+  help: "Use fixed terminal velocity for snow sedimentation [`true` (default), `false`]. Ignored for two-moment microphysics, which always uses diagnostic terminal velocities."
   value: true
 cloud_liquid_formation:
   help: "Cloud liquid formation option for 1M microphysics [`CloudLiquidFormation` (default), ~]"

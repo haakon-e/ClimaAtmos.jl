@@ -29,7 +29,9 @@ Sign convention: the stored values are downward fall speeds and must be
 non-negative.
 """
 struct FixedTerminalVelocity <: AbstractTerminalVelocityMode end
-#TODO fixed-velocity sedimentation of 2M/P3 tracers not implemented
+# Fixed-velocity sedimentation is not implemented for the 2-moment / P3 tracers;
+# the `AtmosWater` constructor warns and falls back to diagnostic velocities
+# when this mode is requested together with 2-moment microphysics.
 Base.broadcastable(x::AbstractTerminalVelocityMode) = tuple(x)
 
 """
