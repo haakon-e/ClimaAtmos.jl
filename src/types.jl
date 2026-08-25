@@ -376,6 +376,82 @@ function MLCloud_constructor(model)
 end
 
 """
+    AbstractIceEffectiveRadius
+
+Source of the cloud ice effective radius handed to the radiation model. Selected by the
+YAML key `ice_effective_radius`.
+
+Subtypes:
+
+  - `ConstantIceEffectiveRadius`: the constant `ice_cloud_effective_radius` parameter
+    (`"constant"`).
+  - `PSDIceEffectiveRadius`: the radius implied by the P3 ice size distribution
+    (`"psd"`).
+"""
+abstract type AbstractIceEffectiveRadius end
+
+"""
+    ConstantIceEffectiveRadius
+
+Use the constant `ice_cloud_effective_radius` parameter wherever radiation sees cloud
+ice.
+"""
+struct ConstantIceEffectiveRadius <: AbstractIceEffectiveRadius end
+
+"""
+    PSDIceEffectiveRadius
+
+Use the effective radius implied by the P3 ice size distribution, the ratio of ice volume
+to the projected area of the population.
+
+Radiation admits cloud ice on mass alone, while the size distribution is defined only
+where the ice number concentration is positive; cells carrying ice mass without ice
+number fall back to [`ConstantIceEffectiveRadius`](@ref).
+"""
+struct PSDIceEffectiveRadius <: AbstractIceEffectiveRadius end
+
+"""
+    AbstractLiquidEffectiveRadius
+
+Source of the cloud droplet number concentration used to derive the cloud liquid
+effective radius handed to the radiation model. Selected by the YAML key
+`liquid_effective_radius`.
+
+A family parallel to [`AbstractIceEffectiveRadius`](@ref) rather than a sibling under one
+supertype: the liquid radius follows Liu and Hallett (1997) under both forms and varies
+in space under both, so the choice is of the number concentration, not of the radius.
+
+Subtypes:
+
+  - `PrescribedNumberLiquidEffectiveRadius`: the prescribed droplet number and its
+    aerosol regression (`"prescribed"`).
+  - `PrognosticNumberLiquidEffectiveRadius`: the prognostic droplet number
+    (`"prognostic"`).
+"""
+abstract type AbstractLiquidEffectiveRadius end
+
+"""
+    PrescribedNumberLiquidEffectiveRadius
+
+Derive the liquid effective radius from the prescribed cloud droplet number
+concentration and its aerosol regression, `ml_N_cloud_liquid_droplets`.
+"""
+struct PrescribedNumberLiquidEffectiveRadius <: AbstractLiquidEffectiveRadius end
+
+"""
+    PrognosticNumberLiquidEffectiveRadius
+
+Derive the liquid effective radius from the in-cloud prognostic cloud droplet number
+concentration, falling back to [`PrescribedNumberLiquidEffectiveRadius`](@ref) where that
+number is not positive.
+
+This is the number half of the aerosol indirect effect: with two-moment microphysics the
+droplet number responds to the cloud condensation nuclei, and through the Liu and Hallett
+(1997) radius, `r_eff ∝ N_d^(-1/3)`, it then sets the cloud shortwave albedo.
+"""
+struct PrognosticNumberLiquidEffectiveRadius <: AbstractLiquidEffectiveRadius end
+
+"""
     AbstractInsolation
 
 Source of the top-of-atmosphere solar flux and cosine of the solar zenith angle
@@ -2213,7 +2289,7 @@ water = ClimaAtmos.AtmosWater(;
 end
 
 """
-    AtmosRadiation{RM, IN}(; radiation_mode = nothing, insolation = IdealizedInsolation())
+    AtmosRadiation{RM, IN, IRE, LRE}(; radiation_mode = nothing, insolation = IdealizedInsolation(), kwargs...)
 
 Group of radiation choices inside an `AtmosModel`.
 
@@ -2225,10 +2301,16 @@ Group of radiation choices inside an `AtmosModel`.
     (`RadiationDYCOMS`, `RadiationISDAC`, `RadiationTRMM_LBA`), or
     `HeldSuarezForcing()`.
   - `insolation`: An `AbstractInsolation`; `IdealizedInsolation()` by default.
+  - `ice_effective_radius`: An `AbstractIceEffectiveRadius`;
+    `ConstantIceEffectiveRadius()` by default.
+  - `liquid_effective_radius`: An `AbstractLiquidEffectiveRadius`;
+    `PrescribedNumberLiquidEffectiveRadius()` by default.
 """
-@kwdef struct AtmosRadiation{RM, IN}
+@kwdef struct AtmosRadiation{RM, IN, IRE, LRE}
     radiation_mode::RM = nothing
     insolation::IN = IdealizedInsolation()
+    ice_effective_radius::IRE = ConstantIceEffectiveRadius()
+    liquid_effective_radius::LRE = PrescribedNumberLiquidEffectiveRadius()
 end
 
 """
@@ -2563,7 +2645,8 @@ for the full list of admissible values.
     `sgs_quadrature`, `terminal_velocity_mode`.
   - `SCMSetup`: `subsidence`, `external_forcing`, `ls_adv`,
     `advection_test`, `scm_coriolis`. Normally supplied by a `Setups` case.
-  - [`AtmosRadiation`](@ref): `radiation_mode`, `insolation`.
+  - [`AtmosRadiation`](@ref): `radiation_mode`, `insolation`,
+    `ice_effective_radius`, `liquid_effective_radius`.
   - [`AtmosTurbconv`](@ref): `edmfx_model`, `turbconv_model`,
     `smagorinsky_lilly`, `amd_les`, `constant_horizontal_diffusion`.
   - [`AtmosGravityWave`](@ref): `non_orographic_gravity_wave`,

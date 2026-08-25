@@ -129,6 +129,12 @@ prescribe_clouds_in_radiation:
 insolation:
   help: "Insolation used in radiation model [`idealized` (default), `timevarying`, `rcemipii`, `gcmdriven`, `externaldriventv`, `larcform1`]"
   value: "idealized"
+ice_effective_radius:
+  help: "Source of the cloud ice effective radius used by radiation [`constant` (default), `psd`]. `psd` uses the effective radius implied by the P3 ice size distribution and requires `microphysics_model: 2M`."
+  value: "constant"
+liquid_effective_radius:
+  help: "Source of the cloud droplet number concentration used for the cloud liquid effective radius [`prescribed` (default), `prognostic`]. `prognostic` uses the in-cloud prognostic droplet number and requires `microphysics_model: 2M`."
+  value: "prescribed"
 add_isothermal_boundary_layer:
   help: "Add an isothermal boundary layer above the domain top for radiation [`false`, `true` (default)]"
   value: true

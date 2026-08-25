@@ -5,6 +5,10 @@ import ClimaUtilities.TimeVaryingInputs: evaluate!
 import CloudMicrophysics as CM
 import ..Parameters as CAP
 import ..PrescribedCloudInRadiation
+import ..ConstantIceEffectiveRadius, ..PSDIceEffectiveRadius
+import ..PrescribedNumberLiquidEffectiveRadius,
+    ..PrognosticNumberLiquidEffectiveRadius
+import CloudMicrophysics.P3Scheme as CMP3
 import ..lazy
 import ..specific
 import ..NonEquilibriumMicrophysics
@@ -312,11 +316,16 @@ effective radii through the `RRTMGP.cloud_liquid_water_path`, `RRTMGP.cloud_ice_
 the cloud fraction (floored at `eps`) to make them in-cloud values, and are converted to
 the units RRTMGP expects: g/m² for the paths and microns for the radii.
 
-The liquid effective radius follows the Liu and Hallett (1997) parameterization, evaluated
-with a droplet number concentration diagnosed by `ml_N_cloud_liquid_droplets` from the
-prescribed sea-salt, dust, and sulfate mass concentrations and the column liquid water
-path; the ice effective radius is a constant. Cloud condensate and cloud fraction come from
-the model state, or from the ERA5 fields in `p.radiation.prescribed_clouds_field` when
+The two effective radii are filled by `set_liquid_effective_radius!` and
+`set_ice_effective_radius!`, each dispatching on the form selected by
+`p.atmos.liquid_effective_radius` and `p.atmos.ice_effective_radius`. The liquid radius
+follows the Liu and Hallett (1997) parameterization under either form; the forms differ in
+the droplet number concentration fed to it, either the one diagnosed by
+`ml_N_cloud_liquid_droplets` from the prescribed sea-salt, dust, and sulfate mass
+concentrations and the column liquid water path, or the prognostic droplet number. The ice
+radius is either a constant or the radius implied by the P3 ice size distribution. Cloud
+condensate and cloud fraction come from the model state, or from the ERA5 fields in
+`p.radiation.prescribed_clouds_field` when
 `radiation_mode.cloud isa PrescribedCloudInRadiation`; those prescribed fields are
 re-evaluated from their `TimeVaryingInput`s first, regardless of the branch below.
 
@@ -413,33 +422,203 @@ function update_cloud_properties!((; u, p, t)::I) where {I}
             ᶜliquid_water_mass_concentration,
         )
 
-        @. ᶜreliq = ifelse(
-            cloud_liquid_water_content > FT(0),
-            CM.CloudDiagnostics.effective_radius_Liu_Hallet_97(
-                cmc.liquid,
-                u.c.ρ,
-                max(FT(0), cloud_liquid_water_content) /
-                max(eps(FT), cloud_fraction),
-                ml_N_cloud_liquid_droplets(
-                    (cmc,),
-                    dust_aero_conc,
-                    seasalt_aero_conc,
-                    SO4_aero_conc,
-                    lwp_col,
-                ),
-                FT(0),
-                FT(0),
-            ) * m_to_um_factor,
-            FT(0),
+        ᶜN_prescribed = @. lazy(
+            ml_N_cloud_liquid_droplets(
+                (cmc,),
+                dust_aero_conc,
+                seasalt_aero_conc,
+                SO4_aero_conc,
+                lwp_col,
+            ),
+        )
+        set_liquid_effective_radius!(
+            ᶜreliq,
+            p.atmos.liquid_effective_radius,
+            u,
+            cloud_liquid_water_content,
+            cloud_fraction,
+            ᶜN_prescribed,
+            cmc,
+            m_to_um_factor,
         )
 
-        @. ᶜreice = ifelse(
-            cloud_ice_water_content > FT(0),
-            CM.CloudDiagnostics.effective_radius_const(cmc.ice) *
+        set_ice_effective_radius!(
+            ᶜreice,
+            p.atmos.ice_effective_radius,
+            u,
+            p,
+            cloud_ice_water_content,
+            cmc,
             m_to_um_factor,
-            FT(0),
         )
     end
+    return nothing
+end
+
+"""
+    set_liquid_effective_radius!(
+        ᶜreliq, form, u, ᶜq_liq_rad, ᶜfrac, ᶜN_prescribed, cmc, m_to_um_factor,
+    )
+
+Fill `ᶜreliq`, the cloud liquid effective radius handed to RRTMGP, in microns; return
+`nothing`.
+
+Zero wherever radiation sees no cloud liquid. Elsewhere the radius is the Liu and Hallett
+(1997) one, evaluated at the in-cloud condensate `ᶜq_liq_rad / ᶜfrac` and at a droplet
+number concentration that `form` selects.
+
+# Arguments
+
+  - `ᶜreliq`: Field of the liquid effective radius, overwritten in place [μm].
+  - `form`: An `AbstractLiquidEffectiveRadius`.
+  - `u`: The model state.
+  - `ᶜq_liq_rad`: Cloud liquid specific content seen by radiation [kg/kg].
+  - `ᶜfrac`: Cloud fraction seen by radiation.
+  - `ᶜN_prescribed`: Prescribed droplet number concentration per mass [kg⁻¹].
+  - `cmc`: Cloud microphysics parameters.
+  - `m_to_um_factor`: Unit conversion from metres to microns.
+"""
+function set_liquid_effective_radius!(
+    ᶜreliq,
+    ::PrescribedNumberLiquidEffectiveRadius,
+    u,
+    ᶜq_liq_rad,
+    ᶜfrac,
+    ᶜN_prescribed,
+    cmc,
+    m_to_um_factor,
+)
+    FT = eltype(ᶜreliq)
+    @. ᶜreliq = ifelse(
+        ᶜq_liq_rad > FT(0),
+        CM.CloudDiagnostics.effective_radius_Liu_Hallet_97(
+            cmc.liquid,
+            u.c.ρ,
+            max(FT(0), ᶜq_liq_rad) / max(eps(FT), ᶜfrac),
+            ᶜN_prescribed,
+            FT(0),
+            FT(0),
+        ) * m_to_um_factor,
+        FT(0),
+    )
+    return nothing
+end
+
+function set_liquid_effective_radius!(
+    ᶜreliq,
+    ::PrognosticNumberLiquidEffectiveRadius,
+    u,
+    ᶜq_liq_rad,
+    ᶜfrac,
+    ᶜN_prescribed,
+    cmc,
+    m_to_um_factor,
+)
+    FT = eltype(ᶜreliq)
+    ᶜin_cloud_q = @. lazy(max(FT(0), ᶜq_liq_rad) / max(eps(FT), ᶜfrac))
+    ᶜr = @. lazy(
+        CM.CloudDiagnostics.effective_radius_Liu_Hallet_97(
+            cmc.liquid,
+            u.c.ρ,
+            ᶜin_cloud_q,
+            max(FT(0), u.c.ρn_lcl) / max(eps(FT), ᶜfrac),
+            FT(0),
+            FT(0),
+        ),
+    )
+    ᶜr_prescribed = @. lazy(
+        CM.CloudDiagnostics.effective_radius_Liu_Hallet_97(
+            cmc.liquid,
+            u.c.ρ,
+            ᶜin_cloud_q,
+            ᶜN_prescribed,
+            FT(0),
+            FT(0),
+        ),
+    )
+    # `effective_radius_Liu_Hallet_97` returns zero below its own number threshold, so
+    # cells carrying liquid mass without droplets take the prescribed number instead.
+    @. ᶜreliq = ifelse(
+        ᶜq_liq_rad > FT(0),
+        ifelse(ᶜr > FT(0), ᶜr, ᶜr_prescribed) * m_to_um_factor,
+        FT(0),
+    )
+    return nothing
+end
+
+"""
+    set_ice_effective_radius!(ᶜreice, form, u, p, ᶜq_ice_rad, cmc, m_to_um_factor)
+
+Fill `ᶜreice`, the cloud ice effective radius handed to RRTMGP, in microns; return
+`nothing`.
+
+Zero wherever radiation sees no cloud ice. Elsewhere the radius is the one `form`
+selects.
+
+# Arguments
+
+  - `ᶜreice`: Field of the ice effective radius, overwritten in place [μm].
+  - `form`: An `AbstractIceEffectiveRadius`.
+  - `u`: The model state.
+  - `p`: The cache.
+  - `ᶜq_ice_rad`: Cloud ice specific content seen by radiation [kg/kg].
+  - `cmc`: Cloud microphysics parameters.
+  - `m_to_um_factor`: Unit conversion from metres to microns.
+"""
+function set_ice_effective_radius!(
+    ᶜreice,
+    ::ConstantIceEffectiveRadius,
+    u,
+    p,
+    ᶜq_ice_rad,
+    cmc,
+    m_to_um_factor,
+)
+    FT = eltype(ᶜreice)
+    @. ᶜreice = ifelse(
+        ᶜq_ice_rad > FT(0),
+        CM.CloudDiagnostics.effective_radius_const(cmc.ice) * m_to_um_factor,
+        FT(0),
+    )
+    return nothing
+end
+
+function set_ice_effective_radius!(
+    ᶜreice,
+    ::PSDIceEffectiveRadius,
+    u,
+    p,
+    ᶜq_ice_rad,
+    cmc,
+    m_to_um_factor,
+)
+    FT = eltype(ᶜreice)
+    (; ᶜlogλ) = p.precomputed
+    (; ρq_ice, ρn_ice, ρq_rim, ρb_rim) = u.c
+    p3_ice = CAP.microphysics_2m_params(p.params).ice
+    scheme = p3_ice.scheme
+    quad = p3_ice.quad
+    r_const = CM.CloudDiagnostics.effective_radius_const(cmc.ice)
+    ᶜstate_p3 = @. lazy(
+        CMP3.state_from_prognostic(
+            scheme,
+            max(0, ρq_ice),
+            max(0, ρn_ice),
+            max(0, ρq_rim),
+            max(0, ρb_rim),
+        ),
+    )
+    # Radiation admits cloud ice on mass alone, while the size distribution is defined
+    # only where the ice number is positive. Without number the distribution is
+    # identically zero, so its area integral vanishes and `effective_radius_P3` returns
+    # zero whatever `ᶜlogλ` holds there; those cells take the constant.
+    ᶜr_psd =
+        @. lazy(CM.CloudDiagnostics.effective_radius_P3(ᶜstate_p3, ᶜlogλ; quad))
+    @. ᶜreice = ifelse(
+        ᶜq_ice_rad > FT(0),
+        ifelse(ᶜr_psd > FT(0), ᶜr_psd, $r_const) * m_to_um_factor,
+        FT(0),
+    )
     return nothing
 end
 

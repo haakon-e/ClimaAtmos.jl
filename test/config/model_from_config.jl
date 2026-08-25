@@ -55,3 +55,78 @@ import ClimaAtmos as CA
         FT,
     )
 end
+
+@testset "Ice effective radius config" begin
+    default = CA.AtmosConfig(Dict(); job_id = "test_ice_reff_default")
+    radiation_mode = CA.get_radiation_mode(default.parsed_args, eltype(default))
+    @test CA.get_ice_effective_radius_form(default.parsed_args, radiation_mode) isa
+          CA.ConstantIceEffectiveRadius
+
+    psd_args = Dict(
+        "ice_effective_radius" => "psd",
+        "microphysics_model" => "2M",
+        "rad" => "allskywithclear",
+    )
+    psd = CA.AtmosConfig(psd_args; job_id = "test_ice_reff_psd")
+    psd_mode = CA.get_radiation_mode(psd.parsed_args, eltype(psd))
+    @test CA.get_ice_effective_radius_form(psd.parsed_args, psd_mode) isa
+          CA.PSDIceEffectiveRadius
+
+    # No P3 ice size distribution exists without P3 ice, or where radiation does not
+    # read the prognostic ice state.
+    for (key, value) in (
+        ("microphysics_model", "dry"),
+        ("idealized_clouds", true),
+        ("ice_effective_radius", "nonsense"),
+    )
+        bad = CA.AtmosConfig(
+            merge(psd_args, Dict(key => value));
+            job_id = "test_ice_reff_bad_$(key)",
+        )
+        @test_throws ErrorException CA.get_ice_effective_radius_form(
+            bad.parsed_args,
+            CA.get_radiation_mode(bad.parsed_args, eltype(bad)),
+        )
+    end
+end
+
+@testset "Liquid effective radius config" begin
+    default = CA.AtmosConfig(Dict(); job_id = "test_liq_reff_default")
+    radiation_mode = CA.get_radiation_mode(default.parsed_args, eltype(default))
+    @test CA.get_liquid_effective_radius_form(
+        default.parsed_args,
+        radiation_mode,
+    ) isa CA.PrescribedNumberLiquidEffectiveRadius
+
+    prog_args = Dict(
+        "liquid_effective_radius" => "prognostic",
+        "microphysics_model" => "2M",
+        "rad" => "allskywithclear",
+    )
+    prog = CA.AtmosConfig(prog_args; job_id = "test_liq_reff_prognostic")
+    prog_mode = CA.get_radiation_mode(prog.parsed_args, eltype(prog))
+    @test CA.get_liquid_effective_radius_form(prog.parsed_args, prog_mode) isa
+          CA.PrognosticNumberLiquidEffectiveRadius
+
+    # The two families are parallel, not a hierarchy, so a form cannot be passed to the
+    # wrong fill.
+    @test !(
+        CA.PrognosticNumberLiquidEffectiveRadius <: CA.AbstractIceEffectiveRadius
+    )
+    @test !(CA.PSDIceEffectiveRadius <: CA.AbstractLiquidEffectiveRadius)
+
+    for (key, value) in (
+        ("microphysics_model", "dry"),
+        ("idealized_clouds", true),
+        ("liquid_effective_radius", "nonsense"),
+    )
+        bad = CA.AtmosConfig(
+            merge(prog_args, Dict(key => value));
+            job_id = "test_liq_reff_bad_$(key)",
+        )
+        @test_throws ErrorException CA.get_liquid_effective_radius_form(
+            bad.parsed_args,
+            CA.get_radiation_mode(bad.parsed_args, eltype(bad)),
+        )
+    end
+end

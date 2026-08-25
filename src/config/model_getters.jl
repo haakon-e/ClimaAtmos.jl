@@ -271,6 +271,87 @@ function get_insolation_form(parsed_args; setup_type = nothing)
 end
 
 """
+    get_ice_effective_radius_form(parsed_args, radiation_mode)
+
+Build the [`AbstractIceEffectiveRadius`](@ref) selected by the `ice_effective_radius`
+config key.
+
+  - `"constant"`: `ConstantIceEffectiveRadius`.
+  - `"psd"`: `PSDIceEffectiveRadius`.
+
+`"psd"` is rejected for any configuration that carries no P3 ice size distribution:
+a microphysics model other than `2M`, idealized clouds, or prescribed clouds in
+radiation. Any other value raises an error.
+"""
+function get_ice_effective_radius_form(parsed_args, radiation_mode)
+    form = parsed_args["ice_effective_radius"]
+    form == "constant" && return ConstantIceEffectiveRadius()
+    form == "psd" || error(
+        """Unknown ice_effective_radius `$form`. Expected: "constant" or "psd".""",
+    )
+    parsed_args["microphysics_model"] == "2M" || error(
+        "ice_effective_radius = \"psd\" requires microphysics_model = \"2M\", got \
+         `$(parsed_args["microphysics_model"])`: no P3 ice size distribution exists \
+         otherwise.",
+    )
+    if hasproperty(radiation_mode, :idealized_clouds) && radiation_mode.idealized_clouds
+        error(
+            "ice_effective_radius = \"psd\" is incompatible with idealized_clouds, \
+             which does not use the prognostic ice state.",
+        )
+    end
+    if hasproperty(radiation_mode, :cloud) &&
+       radiation_mode.cloud isa PrescribedCloudInRadiation
+        error(
+            "ice_effective_radius = \"psd\" is incompatible with prescribed clouds in \
+             radiation, whose ice content is not the prognostic P3 state.",
+        )
+    end
+    return PSDIceEffectiveRadius()
+end
+
+"""
+    get_liquid_effective_radius_form(parsed_args, radiation_mode)
+
+Build the [`AbstractLiquidEffectiveRadius`](@ref) selected by the
+`liquid_effective_radius` config key.
+
+  - `"prescribed"`: `PrescribedNumberLiquidEffectiveRadius`.
+  - `"prognostic"`: `PrognosticNumberLiquidEffectiveRadius`.
+
+`"prognostic"` is rejected for any configuration that carries no prognostic cloud droplet
+number: a microphysics model other than `2M`, idealized clouds, or prescribed clouds in
+radiation. Any other value raises an error.
+"""
+function get_liquid_effective_radius_form(parsed_args, radiation_mode)
+    form = parsed_args["liquid_effective_radius"]
+    form == "prescribed" && return PrescribedNumberLiquidEffectiveRadius()
+    form == "prognostic" || error(
+        """Unknown liquid_effective_radius `$form`. Expected: "prescribed" or \
+        "prognostic".""",
+    )
+    parsed_args["microphysics_model"] == "2M" || error(
+        "liquid_effective_radius = \"prognostic\" requires microphysics_model = \"2M\", \
+         got `$(parsed_args["microphysics_model"])`: no prognostic droplet number exists \
+         otherwise.",
+    )
+    if hasproperty(radiation_mode, :idealized_clouds) && radiation_mode.idealized_clouds
+        error(
+            "liquid_effective_radius = \"prognostic\" is incompatible with \
+             idealized_clouds, which does not use the prognostic cloud state.",
+        )
+    end
+    if hasproperty(radiation_mode, :cloud) &&
+       radiation_mode.cloud isa PrescribedCloudInRadiation
+        error(
+            "liquid_effective_radius = \"prognostic\" is incompatible with prescribed \
+             clouds in radiation, whose condensate is not the prognostic state.",
+        )
+    end
+    return PrognosticNumberLiquidEffectiveRadius()
+end
+
+"""
     get_hyperdiffusion_model(parsed_args, ::Type{FT}) where {FT}
 
 Build the hyperdiffusion model selected by the `hyperdiff` config key.
@@ -1208,13 +1289,19 @@ end
     AtmosRadiation(config::AtmosConfig, ::Type{FT}; setup_type = nothing) where {FT}
 
 Assemble the `AtmosRadiation` group from a configuration, combining
-`get_radiation_mode` and `get_insolation_form`.
+`get_radiation_mode`, `get_insolation_form`, `get_ice_effective_radius_form`, and
+`get_liquid_effective_radius_form`.
 """
 function AtmosRadiation(config::AtmosConfig, ::Type{FT}; setup_type = nothing) where {FT}
     pa = config.parsed_args
+    # The two effective-radius forms reject configurations that carry no prognostic
+    # condensate to read, so they need the radiation mode itself, not only its key.
+    radiation_mode = get_radiation_mode(pa, FT; setup_type)
     return AtmosRadiation(;
-        radiation_mode = get_radiation_mode(pa, FT; setup_type),
+        radiation_mode,
         insolation = get_insolation_form(pa; setup_type),
+        ice_effective_radius = get_ice_effective_radius_form(pa, radiation_mode),
+        liquid_effective_radius = get_liquid_effective_radius_form(pa, radiation_mode),
     )
 end
 
