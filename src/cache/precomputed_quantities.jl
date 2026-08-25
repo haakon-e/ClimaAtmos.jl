@@ -163,7 +163,7 @@ function precomputed_quantities(Y, atmos)
     # is restored.
     @assert !(
         atmos.microphysics_model isa
-        Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+        NonEquilibriumMicrophysics2M
     ) "2M and 2M+P3 microphysics are temporarily disabled: incompatible with CloudMicrophysics 0.37 pending a fix."
     @assert !(atmos.microphysics_model isa DryModel) ||
             !(atmos.turbconv_model isa PrognosticEDMFX)
@@ -307,7 +307,7 @@ function precomputed_quantities(Y, atmos)
             ᶜmp_tendency = similar(Y.c, MP1_NT),
         )
     elseif atmos.microphysics_model isa
-           Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3}
+           NonEquilibriumMicrophysics2M
         # 2-moment microphysics
         precipitation_quantities = (;
             ᶜwₗ = similar(Y.c, FT),
@@ -317,7 +317,7 @@ function precomputed_quantities(Y, atmos)
             ᶜwₙᵣ = similar(Y.c, FT),
             ᶜmp_tendency = similar(Y.c, MP23_NT),
         )
-        if atmos.microphysics_model isa NonEquilibriumMicrophysics2MP3
+        if atmos.microphysics_model isa NonEquilibriumMicrophysics2M
             # Add the ice quantities of the P3 scheme. It has no snow
             # category, and therefore no `ᶜwₛ`: its single ice mass `ρq_ice`
             # sediments with `ᶜwᵢ`.
@@ -780,7 +780,7 @@ NVTX.@annotate function set_implicit_precomputed_quantities!(Y, p, t)
         else  # NonEquilibriumMicrophysics
             @. ᶜq_liq =
                 max(0, specific(Y.c.ρq_lcl, Y.c.ρ) + specific(Y.c.ρq_rai, Y.c.ρ))
-            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+            if microphysics_model isa NonEquilibriumMicrophysics2M
                 # The single P3 ice mass already holds all frozen water.
                 @. ᶜq_ice = max(0, specific(Y.c.ρq_ice, Y.c.ρ))
             else  # NonEquilibriumMicrophysics1M or NonEquilibriumMicrophysics2M

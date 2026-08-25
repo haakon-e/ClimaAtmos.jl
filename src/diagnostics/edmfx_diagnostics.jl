@@ -232,7 +232,7 @@ compute_cliup(state, _, _, ::NonEquilibriumMicrophysics, ::PrognosticEDMFX) =
     (state.c.sgsʲs.:1).q_icl
 
 compute_cliup(
-    state, _, _, ::NonEquilibriumMicrophysics2MP3, ::PrognosticEDMFX,
+    state, _, _, ::NonEquilibriumMicrophysics2M, ::PrognosticEDMFX,
 ) = (state.c.sgsʲs.:1).q_ice
 
 add_diagnostic_variable!(short_name = "cliup", units = "kg kg^-1",
@@ -294,11 +294,12 @@ compute_hussnup(state, cache, time) = compute_hussnup(state, cache, time,
 )
 compute_hussnup(_, _, _, _, _) =
     error_diagnostic_variable("Can only compute updraft snow specific humidity
-                               with a 1M or 2M precip model and with EDMFX")
+                               with a 1M precip model and with EDMFX")
 
-compute_hussnup(state, _, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}, ::PrognosticEDMFX,
-) = (state.c.sgsʲs.:1).q_sno
+# P3 keeps every frozen hydrometeor in one ice category, so the two-moment
+# scheme carries no updraft snow; `cliup` reports its updraft frozen mass.
+compute_hussnup(state, _, _, ::NonEquilibriumMicrophysics1M, ::PrognosticEDMFX) =
+    (state.c.sgsʲs.:1).q_sno
 
 add_diagnostic_variable!(short_name = "hussnup", units = "kg kg^-1",
     long_name = "Updraft Mass Fraction of Snow",
@@ -650,6 +651,9 @@ compute_clien(_, cache, _, ::EquilibriumMicrophysics0M, ::PrognosticEDMFX) =
 compute_clien(state, cache, _, ::NonEquilibriumMicrophysics, ::PrognosticEDMFX) =
     ᶜspecific_env_value(@name(q_icl), state, cache)
 
+compute_clien(state, cache, _, ::NonEquilibriumMicrophysics2M, ::PrognosticEDMFX) =
+    ᶜspecific_env_value(@name(q_ice), state, cache)
+
 add_diagnostic_variable!(short_name = "clien", units = "kg kg^-1",
     long_name = "Environment Mass Fraction of Cloud Ice",
     comments = """
@@ -709,11 +713,13 @@ compute_hussnen(state, cache, time) = compute_hussnen(
 )
 compute_hussnen(_, _, _, _, _) =
     error_diagnostic_variable("Can only compute environment snow specific humidity \
-                               with a 1M or 2M model and with PrognosticEDMFX")
+                               with a 1M model and with PrognosticEDMFX")
 
-compute_hussnen(state, cache, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}, ::PrognosticEDMFX,
-) = ᶜspecific_env_value(@name(q_sno), state, cache)
+# P3 keeps every frozen hydrometeor in one ice category, so the two-moment
+# scheme carries no environment snow; `clien` reports its environment frozen
+# mass.
+compute_hussnen(state, cache, _, ::NonEquilibriumMicrophysics1M, ::PrognosticEDMFX) =
+    ᶜspecific_env_value(@name(q_sno), state, cache)
 
 add_diagnostic_variable!(short_name = "hussnen", units = "kg kg^-1",
     long_name = "Environment Mass Fraction of Snow",

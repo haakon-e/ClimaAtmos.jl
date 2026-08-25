@@ -100,7 +100,6 @@ function ClimaAtmosParameters(
         microphysics_1m_options(microphysics_model)...,
     )
     microphysics_2m_params = microphys_2m_parameters(toml_dict)
-    microphysics_2mp3_params = get_microphysics_2m_p3_parameters(toml_dict)
 
     # When a microphysics model is supplied, only keep the parameter sets it
     # actually uses; nullify the rest to save memory.
@@ -110,16 +109,12 @@ function ClimaAtmosParameters(
         microphysics_model isa
         Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M} ||
             (microphysics_1m_params = nothing)
-        microphysics_model isa
-        Union{NonEquilibriumMicrophysics2M, NonEquilibriumMicrophysics2MP3} ||
+        microphysics_model isa NonEquilibriumMicrophysics2M ||
             (microphysics_2m_params = nothing)
-        microphysics_model isa NonEquilibriumMicrophysics2MP3 ||
-            (microphysics_2mp3_params = nothing)
     end
     MP0M = typeof(microphysics_0m_params)
     MP1M = typeof(microphysics_1m_params)
     MP2M = typeof(microphysics_2m_params)
-    MP2MP3 = typeof(microphysics_2mp3_params)
 
     vert_diff_params = vert_diff_parameters(toml_dict)
     VDP = typeof(vert_diff_params)
@@ -153,7 +148,6 @@ function ClimaAtmosParameters(
         MP0M,
         MP1M,
         MP2M,
-        MP2MP3,
         SFP,
         TCP,
         STP,
@@ -173,7 +167,6 @@ function ClimaAtmosParameters(
         microphysics_0m_params,
         microphysics_1m_params,
         microphysics_2m_params,
-        microphysics_2mp3_params,
         surface_fluxes_params,
         turbconv_params,
         surface_temp_params,
@@ -303,36 +296,18 @@ microphys_1m_parameters(
     microphys_2m_parameters(FT)
     microphys_2m_parameters(toml_dict)
 
-Build the `CloudMicrophysics` 2-moment warm-rain parameter set, without ice.
+Build the `CloudMicrophysics` 2-moment parameter set.
 
-See `get_microphysics_2m_p3_parameters` for the variant that includes P3 ice.
+The two-moment scheme always carries P3 ice, so this set includes the ice
+parameters; there is no ice-free variant.
 """
 microphys_2m_parameters(::Type{FT}) where {FT <: AbstractFloat} =
     microphys_2m_parameters(CP.create_toml_dict(FT))
 
 function microphys_2m_parameters(toml_dict::CP.ParamDict)
-    CM.Parameters.Microphysics2MParams(toml_dict; with_ice = false)
-end
-
-"""
-    get_microphysics_2m_p3_parameters(FT)
-    get_microphysics_2m_p3_parameters(toml_dict)
-
-Build the parameter set for the 2-moment warm-rain plus P3 ice microphysics
-scheme.
-
-# Arguments
-
-  - `FT`: Float type of the parameters, `Float32` or `Float64`.
-  - `toml_dict`: `ClimaParams` parameter dictionary, as returned by
-    `ClimaParams.create_toml_dict`.
-"""
-get_microphysics_2m_p3_parameters(::Type{FT}) where {FT <: AbstractFloat} =
-    get_microphysics_2m_p3_parameters(CP.create_toml_dict(FT))
-
-function get_microphysics_2m_p3_parameters(toml_dict::CP.ParamDict)
     CM.Parameters.Microphysics2MParams(toml_dict; with_ice = true)
 end
+
 
 """
     vert_diff_parameters(toml_dict)

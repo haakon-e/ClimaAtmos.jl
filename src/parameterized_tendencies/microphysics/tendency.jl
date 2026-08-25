@@ -15,8 +15,9 @@
 #   DryModel     | no-op   | no-op (fallback)
 #   0M           | ✓       | ✓
 #   1M           | ✓       | ✓
-#   2M           | ✓       | ✓
-#   2MP3         | ✓       | —
+#   2M           | ✓       | ✓ (warm rain and the P3 ice mass; the
+#                |         |    subdomain state carries no ice number
+#                |         |    or rime pair)
 #
 # For 1M/2M in EDMF modes, separate source terms for the environment (⁰ suffix)
 # and each updraft (ʲs suffix) are area-weighted and accumulated.
@@ -41,9 +42,7 @@ Dispatches on `(microphysics_model, turbconv_model)`:
     and `ρe_tot`.
   - `NonEquilibriumMicrophysics1M`: sources for `ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno`.
   - `NonEquilibriumMicrophysics2M`: sources for `ρq_lcl`, `ρn_lcl`, `ρq_rai`,
-    `ρn_rai`, and `ρq_icl`.
-  - `NonEquilibriumMicrophysics2MP3` (non-EDMF only): the same warm-rain sources
-    with the ice mass going to `ρq_ice`, plus P3 collision sources.
+    `ρn_rai`, and the P3 ice mass `ρq_ice`.
 
 Without EDMF, the cached grid-mean tendency `p.precomputed.ᶜmp_tendency` (which
 may already include SGS fluctuations via quadrature) is weighted by `Y.c.ρ`. With
@@ -200,7 +199,7 @@ end
 
 Apply 2-moment warm-rain tendencies: mass and number sources for cloud liquid
 (`ρq_lcl`, `ρn_lcl`) and rain (`ρq_rai`, `ρn_rai`), plus the ice mass source
-`ρq_icl` from `dq_ice_dt`.
+`ρq_ice` from `dq_ice_dt`.
 
 The number tendencies `dn_*_dt` are specific (per unit air mass), so they are
 density-weighted like the mass tendencies. With warm-rain-only 2M parameters
@@ -208,7 +207,9 @@ density-weighted like the mass tendencies. With warm-rain-only 2M parameters
 when the 2M parameter set includes an ice (P3) scheme. There are no snow sources.
 With PrognosticEDMFX, environment and updraft contributions are area-weighted
 into the grid mean as for the 1M scheme, and each updraft's prognostic `q_lclʲ`,
-`n_lclʲ`, `q_raiʲ`, `n_raiʲ`, `q_iclʲ` receive the unweighted specific tendencies.
+`n_lclʲ`, `q_raiʲ`, `n_raiʲ`, `q_iceʲ` receive the unweighted specific
+tendencies. The subdomain state carries no ice number or rime pair, so the EDMF
+method sources the warm-rain quartet and the P3 ice mass alone.
 """
 function microphysics_tendency!(Yₜ, Y, p, t,
     ::NonEquilibriumMicrophysics2M, _,
@@ -218,7 +219,7 @@ function microphysics_tendency!(Yₜ, Y, p, t,
     @. Yₜ.c.ρn_lcl += Y.c.ρ * ᶜmp_tendency.dn_lcl_dt
     @. Yₜ.c.ρq_rai += Y.c.ρ * ᶜmp_tendency.dq_rai_dt
     @. Yₜ.c.ρn_rai += Y.c.ρ * ᶜmp_tendency.dn_rai_dt
-    @. Yₜ.c.ρq_icl += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
+    @. Yₜ.c.ρq_ice += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
     return nothing
 end
 
@@ -233,7 +234,7 @@ function microphysics_tendency!(Yₜ, Y, p, t,
     @. Yₜ.c.ρn_lcl += ᶜρa⁰ * ᶜmp_tendency⁰.dn_lcl_dt
     @. Yₜ.c.ρq_rai += ᶜρa⁰ * ᶜmp_tendency⁰.dq_rai_dt
     @. Yₜ.c.ρn_rai += ᶜρa⁰ * ᶜmp_tendency⁰.dn_rai_dt
-    @. Yₜ.c.ρq_icl += ᶜρa⁰ * ᶜmp_tendency⁰.dq_ice_dt
+    @. Yₜ.c.ρq_ice += ᶜρa⁰ * ᶜmp_tendency⁰.dq_ice_dt
 
     # Contribution from updraft microphysics to grid mean and updraft tendency
     n = n_mass_flux_subdomains(turbconv_model)
@@ -242,49 +243,12 @@ function microphysics_tendency!(Yₜ, Y, p, t,
         @. Yₜ.c.ρn_lcl += Y.c.sgsʲs.:($$j).ρa * ᶜmp_tendencyʲs.:($$j).dn_lcl_dt
         @. Yₜ.c.ρq_rai += Y.c.sgsʲs.:($$j).ρa * ᶜmp_tendencyʲs.:($$j).dq_rai_dt
         @. Yₜ.c.ρn_rai += Y.c.sgsʲs.:($$j).ρa * ᶜmp_tendencyʲs.:($$j).dn_rai_dt
-        @. Yₜ.c.ρq_icl += Y.c.sgsʲs.:($$j).ρa * ᶜmp_tendencyʲs.:($$j).dq_ice_dt
+        @. Yₜ.c.ρq_ice += Y.c.sgsʲs.:($$j).ρa * ᶜmp_tendencyʲs.:($$j).dq_ice_dt
 
         @. Yₜ.c.sgsʲs.:($$j).q_lcl += ᶜmp_tendencyʲs.:($$j).dq_lcl_dt
         @. Yₜ.c.sgsʲs.:($$j).n_lcl += ᶜmp_tendencyʲs.:($$j).dn_lcl_dt
         @. Yₜ.c.sgsʲs.:($$j).q_rai += ᶜmp_tendencyʲs.:($$j).dq_rai_dt
         @. Yₜ.c.sgsʲs.:($$j).n_rai += ᶜmp_tendencyʲs.:($$j).dn_rai_dt
-        @. Yₜ.c.sgsʲs.:($$j).q_icl += ᶜmp_tendencyʲs.:($$j).dq_ice_dt
+        @. Yₜ.c.sgsʲs.:($$j).q_ice += ᶜmp_tendencyʲs.:($$j).dq_ice_dt
     end
-end
-
-"""
-    microphysics_tendency!(Yₜ, Y, p, t, ::NonEquilibriumMicrophysics2MP3, ::Nothing)
-
-Apply 2M warm-rain tendencies, then add the P3 (cold-phase) collision sources.
-
-The warm-rain part is the same as for `NonEquilibriumMicrophysics2M`: mass and
-number sources for cloud liquid (`ρq_lcl`, `ρn_lcl`) and rain (`ρq_rai`,
-`ρn_rai`). The ice mass source `dq_ice_dt` goes to the single P3 ice mass
-`ρq_ice` rather than to the bulk `ρq_icl` of the warm-rain scheme. The cached
-P3 collision rates `p.precomputed.ᶜScoll` are then added to `ρq_lcl`, `ρq_rai`,
-`ρn_lcl`, `ρn_rai`, `ρq_rim`, `ρq_ice`, and `ρb_rim`. The specific rates `∂ₜq_c`
-and `∂ₜq_r` are density-weighted; the remaining `ᶜScoll` rates are volumetric and
-added directly. Not available with EDMF.
-"""
-function microphysics_tendency!(Yₜ, Y, p, t,
-    ::NonEquilibriumMicrophysics2MP3, ::Nothing,
-)
-    (; ᶜmp_tendency, ᶜScoll) = p.precomputed
-
-    # 2 moment scheme (warm)
-    @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜmp_tendency.dq_lcl_dt
-    @. Yₜ.c.ρn_lcl += Y.c.ρ * ᶜmp_tendency.dn_lcl_dt
-    @. Yₜ.c.ρq_rai += Y.c.ρ * ᶜmp_tendency.dq_rai_dt
-    @. Yₜ.c.ρn_rai += Y.c.ρ * ᶜmp_tendency.dn_rai_dt
-    @. Yₜ.c.ρq_ice += Y.c.ρ * ᶜmp_tendency.dq_ice_dt
-
-    # P3 scheme (cold) - collisions
-    @. Yₜ.c.ρq_lcl += Y.c.ρ * ᶜScoll.∂ₜq_c
-    @. Yₜ.c.ρq_rai += Y.c.ρ * ᶜScoll.∂ₜq_r
-    @. Yₜ.c.ρn_lcl += ᶜScoll.∂ₜN_c
-    @. Yₜ.c.ρn_rai += ᶜScoll.∂ₜN_r
-    @. Yₜ.c.ρq_rim += ᶜScoll.∂ₜL_rim
-    @. Yₜ.c.ρq_ice += ᶜScoll.∂ₜL_ice
-    @. Yₜ.c.ρb_rim += ᶜScoll.∂ₜB_rim
-    return nothing
 end

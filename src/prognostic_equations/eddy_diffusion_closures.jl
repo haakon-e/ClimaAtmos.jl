@@ -986,39 +986,141 @@ end
     ᶜsuspended_water(Y, p)
 
 Return the lazy specific humidities `(q_vap, q_lcl, q_icl)` of the suspended
-water: vapor, cloud liquid and cloud ice. With a non-equilibrium scheme the
-cloud species are prognostic and are read from `Y`; otherwise they are the
-diagnostic `ᶜq_liq` and `ᶜq_ice` of the equilibrium partition.
+water: vapor, cloud liquid and suspended cloud ice. With a non-equilibrium
+scheme the cloud species are prognostic and are read from `Y`; otherwise they
+are the diagnostic `ᶜq_liq` and `ᶜq_ice` of the equilibrium partition.
 
 These are the weights of `ᶜh_eff_plus_Φ!` and, together with
-`ᶜdiffusing_water`, define which water the diffusive and hyperdiffusive
-fluxes act on.
+`ᶜdiffusing_water`, define which water the diffusive and hyperdiffusive fluxes
+act on. The two helpers are one definition seen twice, tied by the invariant
+
+    q_vap + q_lcl + q_icl == q_tot_eff,
+
+which is what lets `ᶜh_eff_plus_Φ!` collapse the per-phase geopotential into a
+single `+ Φ`: the three shares of `q_tot_eff` sum to one. Neither helper may be
+changed without the other.
+
+The one-moment scheme suspends its bulk cloud ice `ρq_icl` and sediments snow
+separately. The two-moment scheme carries P3 ice, whose single category
+`ρq_ice` holds all frozen water and sediments in full, so it has no suspended
+ice at all and the third slot is zero; see `ᶜdiffusing_water`.
 """
 function ᶜsuspended_water(Y, p)
     (; ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice) = p.precomputed
+    microphysics_model = p.atmos.microphysics_model
     ᶜq_vap = @. lazy(TD.vapor_specific_humidity(ᶜq_tot_nonneg, ᶜq_liq, ᶜq_ice))
-    return p.atmos.microphysics_model isa
-           Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M} ?
-           (
-        ᶜq_vap,
-        (@. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))),
-        (@. lazy(specific(Y.c.ρq_icl, Y.c.ρ))),
-    ) : (ᶜq_vap, ᶜq_liq, ᶜq_ice)
+    if !(microphysics_model isa NonEquilibriumMicrophysics)
+        return (ᶜq_vap, ᶜq_liq, ᶜq_ice)
+    end
+    ᶜq_lcl = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
+    # The suspended frozen water: the one-moment bulk cloud ice, or the P3
+    # category, which diffuses under the two-moment scheme. It must be the same
+    # water `ᶜdiffusing_water_mass` leaves in, or the enthalpy carried by the
+    # diffusive flux and the water carried by it describe different mixtures.
+    ᶜq_icl =
+        microphysics_model isa NonEquilibriumMicrophysics2M ?
+        (@. lazy(specific(Y.c.ρq_ice, Y.c.ρ))) :
+        (@. lazy(specific(Y.c.ρq_icl, Y.c.ρ)))
+    return (ᶜq_vap, ᶜq_lcl, ᶜq_icl)
+end
+
+"""
+    ᶜdiffusing_water_mass(Y, p)
+
+Return the lazy mass density `ρ q_tot_eff` of the water that diffuses, the mass
+form of `ᶜdiffusing_water`. A caller that distributes a `ρ`-weighted tendency
+among species reads this form and a caller that takes a gradient reads the
+specific one; both come from here, so the two cannot drift apart.
+"""
+function ᶜdiffusing_water_mass(Y, p)
+    microphysics_model = p.atmos.microphysics_model
+    if !(microphysics_model isa NonEquilibriumMicrophysics)
+        return @. lazy(Y.c.ρq_tot)
+    elseif microphysics_model isa NonEquilibriumMicrophysics2M
+        # Only rain is excluded. The P3 ice category has no snow counterpart to
+        # subtract, and it diffuses: it is the successor of the one-moment
+        # scheme's suspended `ρq_icl`, and its sedimentation is already carried
+        # by its own fall speed, exactly as `ρq_icl`'s small fall speed is.
+        # Excluding it here while the species loops still give it a share of
+        # this flux is what changes a category's mean particle mass instead of
+        # transporting it, which is the defect `he/p3-ca03-transport` exists to
+        # remove.
+        return @. lazy(Y.c.ρq_tot - Y.c.ρq_rai)
+    else
+        return @. lazy(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno)
+    end
 end
 
 """
     ᶜdiffusing_water(Y, p)
 
-Return the lazy specific humidity of the water that diffuses,
-`q_tot_eff = q_tot - q_rai - q_sno`. Rain and snow are excluded because they
-sediment rather than follow the turbulent flow; with an equilibrium scheme
-there is no separate precipitation mass and this is `q_tot`.
+Return the lazy specific humidity `q_tot_eff` of the water that diffuses.
+Precipitation is excluded because it sediments rather than follows the
+turbulent flow: `q_tot - q_rai - q_sno` for the one-moment scheme, and
+`q_tot - q_rai - q_ice` for the two-moment scheme, whose P3 ice category holds
+all frozen water. With an equilibrium scheme there is no separate
+precipitation mass and this is `q_tot`.
 """
-ᶜdiffusing_water(Y, p) =
-    p.atmos.microphysics_model isa
-    Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M} ?
-    (@. lazy(specific(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno, Y.c.ρ))) :
-    (@. lazy(specific(Y.c.ρq_tot, Y.c.ρ)))
+function ᶜdiffusing_water(Y, p)
+    ᶜρq_tot_eff = ᶜdiffusing_water_mass(Y, p)
+    return @. lazy(specific(ᶜρq_tot_eff, Y.c.ρ))
+end
+
+"""
+    ᶜsuspended_waterʲ(Y, p, j)
+
+Return the lazy `(q_vap, q_lcl, q_icl)` of the suspended water in EDMF updraft
+subdomain `j`, the subdomain form of `ᶜsuspended_water`. Subdomain water is
+prognostic as a specific humidity rather than as a mass density, so the cloud
+species are read straight off `Y.c.sgsʲs.:(j)`, but the split between suspended
+and sedimenting water is the same one.
+"""
+function ᶜsuspended_waterʲ(Y, p, j)
+    (; ᶜq_tot_nonnegʲs, ᶜq_liqʲs, ᶜq_iceʲs) = p.precomputed
+    microphysics_model = p.atmos.microphysics_model
+    ᶜq_vapʲ = @. lazy(
+        TD.vapor_specific_humidity(
+            ᶜq_tot_nonnegʲs.:($$j),
+            ᶜq_liqʲs.:($$j),
+            ᶜq_iceʲs.:($$j),
+        ),
+    )
+    if !(microphysics_model isa NonEquilibriumMicrophysics)
+        return (ᶜq_vapʲ, ᶜq_liqʲs.:($j), ᶜq_iceʲs.:($j))
+    end
+    ᶜq_lclʲ = @. lazy(Y.c.sgsʲs.:($$j).q_lcl)
+    # Same pairing as the grid mean: the water the subdomain diffuses and the
+    # water whose enthalpy it carries must be the same mixture.
+    ᶜq_iclʲ =
+        microphysics_model isa NonEquilibriumMicrophysics2M ?
+        (@. lazy(Y.c.sgsʲs.:($$j).q_ice)) :
+        (@. lazy(Y.c.sgsʲs.:($$j).q_icl))
+    return (ᶜq_vapʲ, ᶜq_lclʲ, ᶜq_iclʲ)
+end
+
+"""
+    ᶜdiffusing_waterʲ(Y, p, j)
+
+Return the lazy `q_tot_eff` of EDMF updraft subdomain `j`, the subdomain form
+of `ᶜdiffusing_water`. It carries the same split and the same invariant with
+`ᶜsuspended_waterʲ`; the grid-mean and subdomain forms have to agree, or the
+two hyperdiffusion legs transport different water.
+"""
+function ᶜdiffusing_waterʲ(Y, p, j)
+    microphysics_model = p.atmos.microphysics_model
+    if !(microphysics_model isa NonEquilibriumMicrophysics)
+        return @. lazy(Y.c.sgsʲs.:($$j).q_tot)
+    elseif microphysics_model isa NonEquilibriumMicrophysics2M
+        # See `ᶜdiffusing_water_mass`: only rain is excluded, and the P3 ice
+        # category diffuses.
+        return @. lazy(Y.c.sgsʲs.:($$j).q_tot - Y.c.sgsʲs.:($$j).q_rai)
+    else
+        return @. lazy(
+            Y.c.sgsʲs.:($$j).q_tot - Y.c.sgsʲs.:($$j).q_rai -
+            Y.c.sgsʲs.:($$j).q_sno,
+        )
+    end
+end
 
 """
     gradient_richardson_number(params, ᶜN²_eff, ᶜstrain_rate_norm)

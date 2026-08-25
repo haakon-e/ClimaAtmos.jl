@@ -84,7 +84,7 @@ Update the grid-mean precipitation terminal velocities and cloud sedimentation
 velocities, and their contributions to total water and energy advection.
 
 Dispatches on `microphysics_model` (`NonEquilibriumMicrophysics1M`,
-`NonEquilibriumMicrophysics2M`, `NonEquilibriumMicrophysics2MP3`) and, for the
+`NonEquilibriumMicrophysics2M`) and, for the
 1M and 2M schemes, on `turbconv_model::PrognosticEDMFX`; the default method
 zeroes the advection contributions. Returns `nothing`.
 
@@ -271,94 +271,6 @@ function set_precipitation_velocities!(
             ᶜwₛ * Y.c.ρq_sno,
         ) / Y.c.ρ
 
-    return nothing
-end
-function set_precipitation_velocities!(
-    Y,
-    p,
-    microphysics_model::NonEquilibriumMicrophysics2M,
-    _,
-)
-    (; ᶜwₗ, ᶜwᵢ, ᶜwᵣ, ᶜwₛ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
-    (; ᶜΦ) = p.core
-
-    cmc = CAP.microphysics_cloud_params(p.params)
-    cm1p = CAP.microphysics_1m_params(p.params)
-    cm2p = CAP.microphysics_2m_params(p.params)
-    thp = CAP.thermodynamics_params(p.params)
-
-    # compute the precipitation terminal velocity [m/s]
-    # TODO sedimentation of snow is based on the 1M scheme
-    @. ᶜwₙᵣ = getindex(
-        CM2.rain_terminal_velocity(
-            cm2p.warm_rain.seifert_beheng,
-            cmc.Ch2022.rain,
-            max(zero(Y.c.ρ), specific(Y.c.ρq_rai, Y.c.ρ)),
-            Y.c.ρ,
-            max(zero(Y.c.ρ), Y.c.ρn_rai),
-        ),
-        1,
-    )
-    @. ᶜwᵣ = getindex(
-        CM2.rain_terminal_velocity(
-            cm2p.warm_rain.seifert_beheng,
-            cmc.Ch2022.rain,
-            max(zero(Y.c.ρ), specific(Y.c.ρq_rai, Y.c.ρ)),
-            Y.c.ρ,
-            max(zero(Y.c.ρ), Y.c.ρn_rai),
-        ),
-        2,
-    )
-    @. ᶜwₛ = CM1.terminal_velocity(
-        cm1p.precip.snow,
-        cm1p.terminal_velocity.snow,
-        Y.c.ρ,
-        max(zero(Y.c.ρ), specific(Y.c.ρq_sno, Y.c.ρ)),
-    )
-    # compute sedimentation velocity for cloud condensate [m/s]
-    # TODO sedimentation of ice is based on the 1M scheme
-    @. ᶜwₙₗ = getindex(
-        CM2.cloud_terminal_velocity(
-            cm2p.warm_rain.seifert_beheng.pdf_c,
-            cmc.stokes,
-            max(zero(Y.c.ρ), specific(Y.c.ρq_lcl, Y.c.ρ)),
-            Y.c.ρ,
-            max(zero(Y.c.ρ), Y.c.ρn_lcl),
-        ),
-        1,
-    )
-    @. ᶜwₗ = getindex(
-        CM2.cloud_terminal_velocity(
-            cm2p.warm_rain.seifert_beheng.pdf_c,
-            cmc.stokes,
-            max(zero(Y.c.ρ), specific(Y.c.ρq_lcl, Y.c.ρ)),
-            Y.c.ρ,
-            max(zero(Y.c.ρ), Y.c.ρn_lcl),
-        ),
-        2,
-    )
-    @. ᶜwᵢ = CMNe.terminal_velocity(
-        cmc.ice,
-        cmc.Ch2022.small_ice,
-        Y.c.ρ,
-        max(zero(Y.c.ρ), specific(Y.c.ρq_icl, Y.c.ρ)),
-    )
-
-    # compute their contributions to energy and total water advection
-    @. ᶜwₜqₜ =
-        Geometry.WVector(
-            ᶜwₗ * Y.c.ρq_lcl +
-            ᶜwᵢ * Y.c.ρq_icl +
-            ᶜwᵣ * Y.c.ρq_rai +
-            ᶜwₛ * Y.c.ρq_sno,
-        ) / Y.c.ρ
-    @. ᶜwₕhₜ =
-        Geometry.WVector(
-            ᶜwₗ * Y.c.ρq_lcl * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwₗ, ᶜu))) +
-            ᶜwᵢ * Y.c.ρq_icl * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵢ, ᶜu))) +
-            ᶜwᵣ * Y.c.ρq_rai * (Iₗ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwᵣ, ᶜu))) +
-            ᶜwₛ * Y.c.ρq_sno * (Iᵢ(thp, ᶜT) + ᶜΦ + $(Kin(ᶜwₛ, ᶜu))),
-        ) / Y.c.ρ
     return nothing
 end
 function set_precipitation_velocities!(
@@ -606,7 +518,7 @@ function set_precipitation_velocities!(
     return nothing
 end
 function set_precipitation_velocities!(
-    Y, p, ::NonEquilibriumMicrophysics2MP3, _,
+    Y, p, ::NonEquilibriumMicrophysics2M, _,
 )
     ## liquid quantities (2M warm rain)
     (; ᶜwₗ, ᶜwᵣ, ᶜwₙₗ, ᶜwₙᵣ, ᶜwₜqₜ, ᶜwₕhₜ, ᶜT, ᶜu) = p.precomputed
@@ -1029,72 +941,6 @@ end
 ### 2-moment + P3 microphysics
 ###
 
-function set_microphysics_tendency_cache!(
-    Y, p, ::NonEquilibriumMicrophysics2M, _,
-)
-    (; dt) = p
-    (; ᶜT, ᶜp, ᶜu, ᶜq_tot_nonneg, ᶜmp_tendency) = p.precomputed
-
-    # get thermodynamics and microphysics params
-    cmp = CAP.microphysics_2m_params(p.params)
-    thp = CAP.thermodynamics_params(p.params)
-
-    # Get specific quantities
-    ᶜq_lcl = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
-    ᶜq_rai = @. lazy(specific(Y.c.ρq_rai, Y.c.ρ))
-    ᶜn_lcl = @. lazy(specific(Y.c.ρn_lcl, Y.c.ρ))
-    ᶜn_rai = @. lazy(specific(Y.c.ρn_rai, Y.c.ρ))
-
-    # Grid mean or quadrature sum over the SGS fluctuations
-    # (writes into pre-allocated ᶜmp_tendency to avoid NamedTuple allocation)
-    # TODO - looks like only grid-mean version is implemented now
-    sgs_quad = something(p.atmos.sgs_quadrature, GridMeanSGS())
-    @. ᶜmp_tendency = microphysics_tendencies_quadrature_2m(
-        sgs_quad, cmp, thp, Y.c.ρ, ᶜT,
-        ᶜq_tot_nonneg, ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai,
-    )
-    # Apply the limiter
-    apply_2m_tendency_limits!(
-        ᶜmp_tendency, p.atmos.microphysics_tendency_timestepping,
-        ᶜq_lcl, ᶜn_lcl, ᶜq_rai, ᶜn_rai, dt,
-    )
-    #TODO - implement cold processes via P3
-    @. ᶜmp_tendency.dq_ice_dt = 0
-    @. ᶜmp_tendency.dq_rim_dt = 0
-    @. ᶜmp_tendency.db_rim_dt = 0
-
-    # Aerosol activation based on ARG 2000. Requires prescribed aerosols.
-    # TODO - should be part of BMT
-    # TODO - also only acting on grid mean
-    if hasproperty(p, :tracers) &&
-       hasproperty(p.tracers, :prescribed_aerosols_field)
-
-        # Get aerosol parameters and vertical velocity
-        pap = p.params.prescribed_aerosol_params
-        acp = CAP.microphysics_cloud_params(p.params).activation
-        ᶜw = @. lazy(w_component(Geometry.WVector(ᶜu)))
-
-        # Get prescribed aerosol concentrations
-        seasalt_num = p.scratch.ᶜtemp_scalar
-        seasalt_mean_radius = p.scratch.ᶜtemp_scalar_2
-        sulfate_num = p.scratch.ᶜtemp_scalar_3
-        compute_prescribed_aerosol_properties!(
-            seasalt_num, seasalt_mean_radius, sulfate_num,
-            p.tracers.prescribed_aerosols_field, pap,
-        )
-        # Compute aerosol activation
-        @. ᶜmp_tendency.dn_lcl_dt +=
-            aerosol_activation_sources(
-                acp, seasalt_num, seasalt_mean_radius, sulfate_num,
-                specific(Y.c.ρq_tot, Y.c.ρ),
-                specific(Y.c.ρq_lcl + Y.c.ρq_rai, Y.c.ρ),
-                specific(Y.c.ρq_icl + Y.c.ρq_sno, Y.c.ρ),
-                specific(Y.c.ρn_lcl + Y.c.ρn_rai, Y.c.ρ),
-                Y.c.ρ, ᶜw, cmp, thp, ᶜT, ᶜp, dt, (pap,),
-            )
-    end
-    return nothing
-end
 
 function set_microphysics_tendency_cache!(
     Y, p, ::NonEquilibriumMicrophysics2M, tm::PrognosticEDMFX,
@@ -1191,7 +1037,7 @@ function set_microphysics_tendency_cache!(
     return nothing
 end
 function set_microphysics_tendency_cache!(
-    Y, p, ::NonEquilibriumMicrophysics2MP3, _,
+    Y, p, ::NonEquilibriumMicrophysics2M, _,
 )
     (; dt) = p
     (; ᶜT, ᶜmp_tendency, ᶜScoll, ᶜlogλ) = p.precomputed
@@ -1264,9 +1110,6 @@ Dispatch on `microphysics_model`:
     are evaluated at the bottom cell face from the level-1 specific humidities and
     terminal velocities (`ᶜwᵣ`, `ᶜwₛ`, `ᶜwₗ`, `ᶜwᵢ`), with a Jacobian-weighted
     extrapolation of density to the surface. Uses `p.scratch` scalars.
-  - `NonEquilibriumMicrophysics2MP3`: the same bottom-face evaluation over the
-    three sedimenting mass categories of the scheme (`ρq_rai`, `ρq_lcl`,
-    `ρq_ice`); `ρn_ice`, `ρq_rim`, and `ρb_rim` are not yet accounted for.
   - Default: no-op.
 
 Must be called after `set_microphysics_tendency_cache!` (0M needs the column
@@ -1302,7 +1145,7 @@ end
 function set_precipitation_surface_fluxes!(
     Y,
     p,
-    microphysics_model::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
+    microphysics_model::NonEquilibriumMicrophysics1M,
 )
     (; surface_rain_flux, surface_snow_flux) = p.precomputed
     (; col_integrated_precip_energy_tendency) = p.precomputed
@@ -1357,7 +1200,7 @@ end
 function set_precipitation_surface_fluxes!(
     Y,
     p,
-    ::NonEquilibriumMicrophysics2MP3,
+    ::NonEquilibriumMicrophysics2M,
 )
     (; surface_rain_flux, surface_snow_flux) = p.precomputed
     (; col_integrated_precip_energy_tendency) = p.precomputed

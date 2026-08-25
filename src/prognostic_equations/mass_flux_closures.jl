@@ -199,10 +199,18 @@ end
 Clip the grid-mean condensate tracers to non-negative values and rescale them
 so their sum cannot exceed the available total moisture.
 
-`ρq_lcl`, `ρq_icl`, `ρq_rai`, and `ρq_sno` are first floored at zero, then all
-four are multiplied by `ratio = min(1, ρq_tot / Σ ρq_cond)`; `ratio` is zero
+The condensate masses carried by the state are first floored at zero, then all
+of them are multiplied by `ratio = min(1, ρq_tot / Σ ρq_cond)`; `ratio` is zero
 where either the condensate sum or `ρq_tot` is below `ϵ_numerics`, which
 removes condensate in cells with no (or negative) total water.
+
+Which masses those are depends on the microphysics model, so the set is
+filtered by presence in `Y.c` rather than hard-coded: the one-moment scheme
+carries `ρq_lcl`, `ρq_icl`, `ρq_rai` and `ρq_sno`, whereas the two-moment
+scheme holds all frozen water in the single P3 category `ρq_ice` and has no
+snow. Where the state carries the rime mass `ρq_rim` and the rime volume
+`ρb_rim`, they are sub-partitions of `ρq_ice` and take the same `ratio` without
+entering the sum, which preserves the rime mass fraction and the rime density.
 
 Mutates `Y.c` and uses `p.scratch`; returns `nothing`. Called from
 `enforce_physical_constraints!` for the 1M and 2M non-equilibrium
@@ -212,21 +220,34 @@ function enforce_grid_mean_microphysics_constraints!(Y, p, t)
     FT = eltype(p.params)
     ρq_cond = p.scratch.ᶜtemp_scalar
     ratio = p.scratch.ᶜtemp_scalar_2
-    @. Y.c.ρq_lcl = max(FT(0), Y.c.ρq_lcl)
-    @. Y.c.ρq_icl = max(FT(0), Y.c.ρq_icl)
-    @. Y.c.ρq_rai = max(FT(0), Y.c.ρq_rai)
-    @. Y.c.ρq_sno = max(FT(0), Y.c.ρq_sno)
 
-    @. ρq_cond = Y.c.ρq_lcl + Y.c.ρq_icl + Y.c.ρq_rai + Y.c.ρq_sno
+    # Condensate masses that add up to the condensed water: the one-moment
+    # `ρq_icl`/`ρq_sno` pair, or the two-moment `ρq_ice`, never both.
+    condensate_names = (
+        @name(ρq_lcl), @name(ρq_icl), @name(ρq_ice), @name(ρq_rai),
+        @name(ρq_sno),
+    )
+    # Sub-partitions of `ρq_ice`: rescaled with it, never summed with it.
+    ice_partition_names = (@name(ρq_rim), @name(ρb_rim))
+
+    @. ρq_cond = FT(0)
+    for name in condensate_names
+        MatrixFields.has_field(Y.c, name) || continue
+        ᶜρq = MatrixFields.get_field(Y.c, name)
+        @. ᶜρq = max(FT(0), ᶜρq)
+        @. ρq_cond += ᶜρq
+    end
+
     @. ratio = ifelse(
         (ρq_cond > ϵ_numerics(FT)) & (Y.c.ρq_tot > ϵ_numerics(FT)),
         min(FT(1), Y.c.ρq_tot / ρq_cond),
         FT(0),
     )
-    @. Y.c.ρq_lcl *= ratio
-    @. Y.c.ρq_icl *= ratio
-    @. Y.c.ρq_rai *= ratio
-    @. Y.c.ρq_sno *= ratio
+    for name in (condensate_names..., ice_partition_names...)
+        MatrixFields.has_field(Y.c, name) || continue
+        ᶜρq = MatrixFields.get_field(Y.c, name)
+        @. ᶜρq *= ratio
+    end
     return nothing
 end
 
@@ -251,9 +272,14 @@ For each of the `n_prognostic_mass_flux_subdomains(turbconv_model)` updrafts:
     is treated like `q_tot`: grid-mean value where `ρa` is negligible, else
     floored at zero and bounded by `ρχ / ρa`. This block is a no-op for the 0M
     microphysics model, where the grid-mean `ρχ` fields do not exist.
-  - The subdomain condensate species are finally rescaled by a common
-    factor so that `q_lclʲ + q_iclʲ + q_raiʲ + q_snoʲ ≤ q_totʲ`, mirroring
-    the grid-mean `enforce_grid_mean_microphysics_constraints!`.
+  - The subdomain condensate masses are finally rescaled by a common factor so
+    that their sum does not exceed `q_totʲ`, mirroring the grid-mean
+    `enforce_grid_mean_microphysics_constraints!`. That set is filtered by
+    presence too, so a one-moment subdomain contributes `q_icl` and `q_sno` and
+    a two-moment one the single P3 `q_ice`. Where the subdomain also carries the
+    rime mass and the rime volume, they are sub-partitions of the ice mass and
+    take the same factor without entering the sum, which preserves the rime mass
+    fraction and the rime density.
 
 No-op when `n_prognostic_mass_flux_subdomains(turbconv_model) == 0` (e.g.
 `EDOnlyEDMFX`). Mutates `Y.c.sgsʲs` and `Y.f.sgsʲs`; returns `nothing`. Called
@@ -313,27 +339,40 @@ function enforce_edmf_updraft_constraints!(Y, p, t, turbconv_model)
             )
         end
 
-        # Within-subdomain condensate rescaling: ensure
-        # q_lclʲ+q_iclʲ+q_raiʲ+q_snoʲ ≤ q_totʲ. The GM ↔ SGS bound above
-        # already clipped each χʲ ≥ 0, so we only need the ratio rescale.
-        # Multiplying by ratio ≤ 1 preserves the ρaχʲ ≤ ρχ bound.
+        # Within-subdomain condensate rescaling: ensure Σ q_condʲ ≤ q_totʲ.
+        # The GM ↔ SGS bound above already clipped each χʲ ≥ 0, so we only
+        # need the ratio rescale. Multiplying by ratio ≤ 1 preserves the
+        # ρaχʲ ≤ ρχ bound. The condensate set is filtered by presence, as in
+        # the grid mean: a one-moment subdomain carries `q_icl` and `q_sno`,
+        # a two-moment one the single P3 `q_ice`.
         if p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
             NonEquilibriumMicrophysics2M}
             q_cond = p.scratch.ᶜtemp_scalar
             ratio = p.scratch.ᶜtemp_scalar_2
-            @. q_cond =
-                Y.c.sgsʲs.:($$j).q_lcl + Y.c.sgsʲs.:($$j).q_icl +
-                Y.c.sgsʲs.:($$j).q_rai + Y.c.sgsʲs.:($$j).q_sno
+            sgs_condensate_names = (
+                @name(q_lcl), @name(q_icl), @name(q_ice), @name(q_rai),
+                @name(q_sno),
+            )
+            # Sub-partitions of `q_ice`: rescaled with it, never summed with it.
+            sgs_ice_partition_names = (@name(q_rim), @name(b_rim))
+
+            @. q_cond = FT(0)
+            for χ_name in sgs_condensate_names
+                MatrixFields.has_field(Y.c.sgsʲs.:($j), χ_name) || continue
+                ᶜχʲ = MatrixFields.get_field(Y.c.sgsʲs.:($j), χ_name)
+                @. q_cond += ᶜχʲ
+            end
             @. ratio = ifelse(
                 (q_cond > ϵ_numerics(FT)) &
                 (Y.c.sgsʲs.:($$j).q_tot > ϵ_numerics(FT)),
                 min(FT(1), Y.c.sgsʲs.:($$j).q_tot / q_cond),
                 FT(0),
             )
-            @. Y.c.sgsʲs.:($$j).q_lcl *= ratio
-            @. Y.c.sgsʲs.:($$j).q_icl *= ratio
-            @. Y.c.sgsʲs.:($$j).q_rai *= ratio
-            @. Y.c.sgsʲs.:($$j).q_sno *= ratio
+            for χ_name in (sgs_condensate_names..., sgs_ice_partition_names...)
+                MatrixFields.has_field(Y.c.sgsʲs.:($j), χ_name) || continue
+                ᶜχʲ = MatrixFields.get_field(Y.c.sgsʲs.:($j), χ_name)
+                @. ᶜχʲ *= ratio
+            end
         end
     end
     return nothing

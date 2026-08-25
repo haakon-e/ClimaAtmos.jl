@@ -8,6 +8,7 @@ import ..PrescribedCloudInRadiation
 import ..lazy
 import ..specific
 import ..NonEquilibriumMicrophysics
+import ..NonEquilibriumMicrophysics2M
 
 """
     update_atmospheric_state!(integrator)
@@ -295,7 +296,7 @@ Called from `update_cloud_properties!`.
 ᶜcloud_liquid_water_content(microphysics_model, u, ᶜq_liq) = ᶜq_liq
 ᶜcloud_ice_water_content(::NonEquilibriumMicrophysics, u, ᶜq_ice) =
     @. lazy(max(0, specific(u.c.ρq_icl, u.c.ρ)))
-ᶜcloud_ice_water_content(::NonEquilibriumMicrophysics2MP3, u, ᶜq_ice) =
+ᶜcloud_ice_water_content(::NonEquilibriumMicrophysics2M, u, ᶜq_ice) =
     @. lazy(max(0, specific(u.c.ρq_ice, u.c.ρ)))
 ᶜcloud_ice_water_content(microphysics_model, u, ᶜq_ice) = ᶜq_ice
 

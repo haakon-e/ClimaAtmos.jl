@@ -98,7 +98,7 @@ function subsidence_tendency!(Yₜ, Y, p, t, subsidence::LargeScaleSubsidence)
             )
             # The cloud-ice mass is `ρq_icl` for the bulk schemes and `ρq_ice`
             # for P3; the two names never coexist in a state.
-            if microphysics_model isa NonEquilibriumMicrophysics2MP3
+            if microphysics_model isa NonEquilibriumMicrophysics2M
                 ᶜq_ice = @. lazy(specific(Y.c.ρq_ice, Y.c.ρ))
                 subsidence!(
                     Yₜ.c.ρq_ice,

@@ -664,7 +664,6 @@ end
             (CA.NonEquilibriumMicrophysics2M(), true),
             (CA.DryModel(), false),
             (CA.EquilibriumMicrophysics0M(), false),
-            (CA.NonEquilibriumMicrophysics2MP3(), false),
         )
         for (microphysics_model, supported) in cases
             p_case = merge(

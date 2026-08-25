@@ -438,8 +438,6 @@ accessors generated at the bottom of this module, e.g.
     `nothing`.
   - `microphysics_2m_params`: `CloudMicrophysics` 2-moment warm-rain parameters,
     or `nothing`.
-  - `microphysics_2mp3_params`: `CloudMicrophysics` 2-moment plus P3-ice
-    parameters, or `nothing`.
   - `surface_fluxes_params`: `SurfaceFluxes.Parameters.SurfaceFluxesParameters`.
   - `turbconv_params`: `TurbulenceConvectionParameters`.
   - `surface_temp_params`: `SurfaceTemperatureParameters`.
@@ -509,7 +507,6 @@ Base.@kwdef struct ClimaAtmosParameters{
     MP0M,
     MP1M,
     MP2M,
-    MP2MP3,
     SFP,
     TCP,
     STP,
@@ -528,7 +525,6 @@ Base.@kwdef struct ClimaAtmosParameters{
     microphysics_0m_params::MP0M
     microphysics_1m_params::MP1M
     microphysics_2m_params::MP2M
-    microphysics_2mp3_params::MP2MP3
     surface_fluxes_params::SFP
     turbconv_params::TCP
     surface_temp_params::STP

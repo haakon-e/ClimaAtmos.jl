@@ -407,7 +407,7 @@ compute_cli(_, cache, _, ::EquilibriumMicrophysics0M) = cache.precomputed.ᶜq_i
 compute_cli(state, _, _, ::NonEquilibriumMicrophysics) =
     @. lazy(specific(state.c.ρq_icl, state.c.ρ))
 
-compute_cli(state, _, _, ::NonEquilibriumMicrophysics2MP3) =
+compute_cli(state, _, _, ::NonEquilibriumMicrophysics2M) =
     @. lazy(specific(state.c.ρq_ice, state.c.ρ))
 
 add_diagnostic_variable!(short_name = "cli", units = "kg kg^-1",
@@ -674,9 +674,11 @@ compute_hussn(state, cache, time) =
     compute_hussn(state, cache, time, cache.atmos.microphysics_model)
 compute_hussn(_, _, _, model) = error_diagnostic_variable("hussn", model)
 
-compute_hussn(state, _, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},  # TODO: Remove 2M from dispatch
-) = @. lazy(specific(state.c.ρq_sno, state.c.ρ))
+# P3 keeps every frozen hydrometeor in the single `ρq_ice` category, so the
+# two-moment scheme carries no snow and has no `hussn` to report; `cli` reports
+# its frozen mass fraction instead.
+compute_hussn(state, _, _, ::NonEquilibriumMicrophysics1M) =
+    @. lazy(specific(state.c.ρq_sno, state.c.ρ))
 
 add_diagnostic_variable!(short_name = "hussn", units = "kg kg^-1",
     long_name = "Mass Fraction of Snow",
@@ -816,7 +818,7 @@ function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics)
     return out
 end
 
-function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics2MP3)
+function compute_iwp(state, cache, _, ::NonEquilibriumMicrophysics2M)
     out = cache.scratch.ᶠtemp_field_level
     iw = state.c.ρq_ice
     Operators.column_integral_definite!(out, iw)
@@ -1125,10 +1127,7 @@ compute_rwp(state, cache, time) =
 compute_rwp(_, _, _, model) = error_diagnostic_variable("rwp", model)
 
 function compute_rwp(state, cache, _,
-    ::Union{
-        NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    },
+    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
 )
     rwp = cache.scratch.ᶠtemp_field_level
     Operators.column_integral_definite!(rwp, state.c.ρq_rai)
@@ -1151,9 +1150,10 @@ compute_swp(state, cache, time) =
     compute_swp(state, cache, time, cache.atmos.microphysics_model)
 compute_swp(_, _, _, model) = error_diagnostic_variable("swp", model)
 
-function compute_swp(state, cache, _,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
-)
+# P3 keeps every frozen hydrometeor in the single `ρq_ice` category, so the
+# two-moment scheme carries no snow; `iwp` already reports its frozen column
+# mass, rime included.
+function compute_swp(state, cache, _, ::NonEquilibriumMicrophysics1M)
     swp = cache.scratch.ᶠtemp_field_level
     Operators.column_integral_definite!(swp, state.c.ρq_sno)
     return swp

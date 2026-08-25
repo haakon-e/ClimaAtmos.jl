@@ -13,9 +13,9 @@ Compute the tendency that restores a negative tracer to zero by borrowing from v
 
 A tracer driven negative by numerical error is restored over one timestep, at rate
 `-q/dt`, but never faster than the vapor can supply. The vapor budget is shared by
-passing `n = 5` to `limit`, so each of the four mass tracers plus a margin
-can draw at most a fifth of the available vapor per timestep even when all are
-corrected simultaneously.
+passing `n = 5` to `limit`, so each mass tracer plus a margin can draw at most a
+fifth of the available vapor per timestep even when all are corrected
+simultaneously; no microphysics model carries more than four of them.
 
 # Arguments
 
@@ -40,12 +40,16 @@ tracer_nonnegativity_vapor_tendency!(Yₜ, Y, p, t, _) = nothing
 
 Add tendencies that restore negative water mass tracers, borrowing from vapor.
 
-Each of the four mass tracers `ρq_lcl`, `ρq_icl`, `ρq_rai`, `ρq_sno` that has gone
-negative receives a positive tendency restoring it to zero over `p.dt`, capped by
-the vapor available for sharing (see
-`tracer_nonnegativity_vapor_tendency`). Grid-mean vapor is diagnosed as
-`q_tot - q_lcl - q_icl - q_rai - q_sno`. Number concentrations and the P3 tracers
-are not corrected here.
+Each condensate mass tracer that has gone negative receives a positive tendency
+restoring it to zero over `p.dt`, capped by the vapor available for sharing (see
+`tracer_nonnegativity_vapor_tendency`). Which tracers those are depends on the
+microphysics model, so the set is taken from `sedimenting_mass_names`, filtered
+by presence in `Y.c` rather than hard-coded: the one-moment scheme carries
+`ρq_lcl`, `ρq_icl`, `ρq_rai` and `ρq_sno`, whereas the two-moment scheme holds all
+frozen water in the single P3 category `ρq_ice` and has no snow. Grid-mean vapor
+is diagnosed as `q_tot` minus the sum over that same set. Number concentrations
+are not corrected here, nor are the P3 rime quantities `ρq_rim` and `ρb_rim`,
+which are sub-partitions of `ρq_ice` and carry no water of their own.
 
 Only the `NonEquilibriumMicrophysics1M` and `NonEquilibriumMicrophysics2M` methods
 do work; all other microphysics models fall back to a no-op. Even for 1M/2M the
@@ -65,7 +69,7 @@ negative in turn.
   - `t`: Current simulation time [s].
   - `microphysics_model`: Microphysics model, dispatched on.
 
-Mutates `Yₜ.c.ρq_lcl`, `Yₜ.c.ρq_icl`, `Yₜ.c.ρq_rai`, and `Yₜ.c.ρq_sno`; the return
+Mutates the tendency of every condensate mass the scheme carries; the return
 value is unused.
 """
 function tracer_nonnegativity_vapor_tendency!(Yₜ, Y, p, t,
@@ -76,18 +80,17 @@ function tracer_nonnegativity_vapor_tendency!(Yₜ, Y, p, t,
 )
     p.atmos.water.tracer_nonnegativity_method isa TracerNonnegativityVaporTendency || return
 
-    moisture_species = (
-        MF.@name(ρq_lcl), MF.@name(ρq_icl),
-        MF.@name(ρq_rai), MF.@name(ρq_sno),
-    )
+    # The condensate masses the active scheme carries, which are also the only
+    # water the grid mean holds besides vapor: the one-moment `ρq_icl`/`ρq_sno`
+    # pair, or the single P3 `ρq_ice` of the two-moment scheme, never both.
+    moisture_species = sedimenting_mass_names(Y)
 
-    # Compute vapor specific humidity: q_vap = q_tot - q_lcl - q_icl - q_rai - q_sno
+    # Compute vapor specific humidity: q_tot less every condensate mass present.
     q_tot = @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
-    q_lcl = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
-    q_icl = @. lazy(specific(Y.c.ρq_icl, Y.c.ρ))
-    q_rai = @. lazy(specific(Y.c.ρq_rai, Y.c.ρ))
-    q_sno = @. lazy(specific(Y.c.ρq_sno, Y.c.ρ))
-    q_vap = @. lazy(q_tot - q_lcl - q_icl - q_rai - q_sno)
+    q_vap = MF.unrolled_reduce(moisture_species, q_tot) do q_remaining, ρq_name
+        ᶜρq = MF.get_field(Y.c, ρq_name)
+        @. lazy(q_remaining - specific(ᶜρq, Y.c.ρ))
+    end
 
     MF.unrolled_foreach(moisture_species) do ρq_name
         ᶜρq = MF.get_field(Y.c, ρq_name)

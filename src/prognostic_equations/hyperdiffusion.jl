@@ -146,22 +146,9 @@ NVTX.@annotate function prep_hyperdiffusion_tendency!(Yₜ, Y, p, t)
         ),
     )
     if MatrixFields.has_field(Y, @name(c.ρq_tot))
-        if p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-            NonEquilibriumMicrophysics2M}
-            @. ᶜ∇²q_tot_eff = wdivₕ(
-                gradₕ(
-                    specific(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno, Y.c.ρ) -
-                    q_tot_r(thermo_params, ᶜp),
-                ),
-            )
-        else
-            @. ᶜ∇²q_tot_eff = wdivₕ(
-                gradₕ(
-                    specific(Y.c.ρq_tot, Y.c.ρ) -
-                    q_tot_r(thermo_params, ᶜp),
-                ),
-            )
-        end
+        ᶜq_tot_eff = ᶜdiffusing_water(Y, p)
+        @. ᶜ∇²q_tot_eff =
+            wdivₕ(gradₕ(ᶜq_tot_eff - q_tot_r(thermo_params, ᶜp)))
     end
 
     if diffuse_tke
@@ -174,8 +161,6 @@ NVTX.@annotate function prep_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     # dry-static-energy + q_tot_eff split as the grid mean (assembled with
     # subdomain thermodynamics in `apply_hyperdiffusion_tendency!`).
     if turbconv_model isa PrognosticEDMFX
-        # Config-level (not per-j) check: all subdomains carry the same
-        # prognostic fields, so hoist the has_field lookup.
         for j in 1:n
             # Full vector Laplacian identity, matching the grid-mean pattern
             # for `ᶜ∇²u`. Under non-orthogonal metrics (topography), the C12
@@ -193,23 +178,9 @@ NVTX.@annotate function prep_hyperdiffusion_tendency!(Yₜ, Y, p, t)
                     sd_r(thermo_params, ᶜp),
                 ),
             )
-            if p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                NonEquilibriumMicrophysics2M}
-                @. ᶜ∇²q_tot_effʲs.:($$j) = wdivₕ(
-                    gradₕ(
-                        Y.c.sgsʲs.:($$j).q_tot -
-                        Y.c.sgsʲs.:($$j).q_rai -
-                        Y.c.sgsʲs.:($$j).q_sno -
-                        q_tot_r(thermo_params, ᶜp),
-                    ),
-                )
-            else
-                @. ᶜ∇²q_tot_effʲs.:($$j) = wdivₕ(
-                    gradₕ(
-                        Y.c.sgsʲs.:($$j).q_tot - q_tot_r(thermo_params, ᶜp),
-                    ),
-                )
-            end
+            ᶜq_tot_effʲ = ᶜdiffusing_waterʲ(Y, p, j)
+            @. ᶜ∇²q_tot_effʲs.:($$j) =
+                wdivₕ(gradₕ(ᶜq_tot_effʲ - q_tot_r(thermo_params, ᶜp)))
         end
     end
 end
@@ -228,11 +199,13 @@ grid-scale noise):
   - `Yₜ.c.ρe_tot`: `ν₄_scalar` times the divergence of the total enthalpy
     hyperdiffusion flux, `∇⋅(ρ ∇∇²s_d) + ∇⋅(ρ (h_eff + Φ) ∇∇²q_tot_eff)`. The
     second term is applied only when `ρq_tot` is prognostic. Here `q_tot_eff` is
-    the water that actually hyperdiffuses, vapor plus cloud liquid plus cloud ice
-    with rain and snow excluded, and `h_eff = (h_v q_v + h_l q_lcl + h_i q_icl) / q_tot_eff` is its aggregate specific enthalpy; because the phase shares sum
-    to one, the geopotential collapses into the single `+ Φ`. This mirrors the
-    vertical boundary-layer flux in
-    `vertical_diffusion_boundary_layer_tendency!`.
+    the water that actually hyperdiffuses and
+    `h_eff = (h_v q_v + h_l q_lcl + h_i q_icl) / q_tot_eff` is its aggregate
+    specific enthalpy; because the phase shares sum to one, the geopotential
+    collapses into the single `+ Φ`. Both come from `ᶜdiffusing_water` and
+    `ᶜsuspended_water`, which own the split between suspended and sedimenting
+    water for every microphysics scheme. This mirrors the vertical
+    boundary-layer flux in `vertical_diffusion_boundary_layer_tendency!`.
   - `Yₜ.c.ρtke`: `ν₄_vorticity` times `∇⋅(ρ ∇∇²tke)`, when prognostic TKE is active.
   - For `PrognosticEDMFX`, `Yₜ.f.sgsʲs.:(j).u₃` (curl-curl part only) and
     `Yₜ.c.sgsʲs.:(j).mse` (same energy split, with subdomain thermodynamics and no
@@ -263,7 +236,7 @@ NVTX.@annotate function apply_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     (; ᶜ∇²u, ᶜ∇²s_d, ᶜ∇²q_tot_eff) = p.hyperdiff
     if turbconv_model isa PrognosticEDMFX
         (; ᶜ∇²uʲs, ᶜ∇²s_dʲs, ᶜ∇²q_tot_effʲs) = p.hyperdiff
-        (; ᶜTʲs, ᶜq_tot_nonnegʲs, ᶜq_liqʲs, ᶜq_iceʲs) = p.precomputed
+        (; ᶜTʲs) = p.precomputed
     end
     if use_prognostic_tke(turbconv_model)
         (; ᶜ∇²tke) = p.hyperdiff
@@ -283,9 +256,11 @@ NVTX.@annotate function apply_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     #
     # where `h_eff = (h_v·q_v + h_l·q_lcl + h_i·q_icl) / q_tot_eff` is the
     # local aggregate specific enthalpy of the water that actually
-    # hyperdiffuses (vapor + cloud liquid + cloud ice; rain and snow are
-    # excluded). Since the vapor/cloud shares sum to 1, the Φ per phase
-    # collapses to a single +Φ term in the flux.
+    # hyperdiffuses. `ᶜsuspended_water` and `ᶜdiffusing_water` own which water
+    # that is: the sedimenting species are excluded, which for the two-moment
+    # scheme means the single P3 ice category as well as rain. Their shares of
+    # `q_tot_eff` sum to 1 by construction, so the Φ per phase collapses to a
+    # single +Φ term in the flux.
     # Dry static energy contribution (always applied).
     ᶜh_flux_div = p.scratch.ᶜtemp_scalar
     @. ᶜh_flux_div = wdivₕ(ᶜρ * gradₕ(ᶜ∇²s_d))
@@ -311,7 +286,6 @@ NVTX.@annotate function apply_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     end
     # Sub-grid scale hyperdiffusion continued
     if turbconv_model isa PrognosticEDMFX
-        # Hoist config-level checks so branches don't run per j.
         for j in 1:n
             if point_type <: Geometry.Abstract3DPoint
                 # Only the C3 component of ∇⁴uⱼ contributes to Yₜ.f.u₃ⱼ,
@@ -324,22 +298,10 @@ NVTX.@annotate function apply_hyperdiffusion_tendency!(Yₜ, Y, p, t)
             # SGS mse hyperdiff — matches the grid-mean expression above,
             # using SGS thermodynamics (Tʲ, q_μʲ). No density weighting:
             # hyperdiff on the specific mseʲ [J/kg/s], symmetric with the
-            # SGS q_totʲ hyperdiff below. q_tot_effⱼ excludes rain/snow;
-            # h_effⱼ is built from vapor + cloud only.
-            ᶜq_vapʲ = @. lazy(
-                TD.vapor_specific_humidity(
-                    ᶜq_tot_nonnegʲs.:($$j),
-                    ᶜq_liqʲs.:($$j),
-                    ᶜq_iceʲs.:($$j),
-                ),
-            )
-            ᶜq_lclʲ, ᶜq_iclʲ =
-                p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                    NonEquilibriumMicrophysics2M} ?
-                (
-                    (@. lazy(Y.c.sgsʲs.:($$j).q_lcl)),
-                    (@. lazy(Y.c.sgsʲs.:($$j).q_icl)),
-                ) : (ᶜq_liqʲs.:($j), ᶜq_iceʲs.:($j))
+            # SGS q_totʲ hyperdiff below. `ᶜsuspended_waterʲ` and
+            # `ᶜdiffusing_waterʲ` give the subdomain the same suspended /
+            # sedimenting split the grid mean uses.
+            ᶜq_vapʲ, ᶜq_lclʲ, ᶜq_iclʲ = ᶜsuspended_waterʲ(Y, p, j)
             ᶜh_effⱼ_plus_Φ = ᶜh_eff_plus_Φ!(
                 p.scratch.ᶜtemp_scalar_2,
                 thermo_params,
@@ -439,14 +401,14 @@ DSSed Laplacians in `p.hyperdiff`.
 
 Increments (each with a minus sign):
 
-  - `ρq_tot` is hyperdiffused on `q_tot_eff = q_tot - q_rai - q_sno` and the
+  - `ρq_tot` is hyperdiffused on the `q_tot_eff` of `ᶜdiffusing_water` and the
     resulting mass tendency is applied to `Yₜ.c.ρq_tot` and `Yₜ.c.ρ` (so water
     hyperdiffusion moves mass consistently). Cloud mass species (`ρq_lcl` and
     the cloud-ice mass, `ρq_icl` or the P3 `ρq_ice`) receive their share by
     pure scaling of that tendency with the clipped ratio
     `min(q_μ/q_tot_eff, 1)`; the number densities paired with them scale
-    proportionally. Rain, snow, and rain number density (`ρq_rai`, `ρq_sno`,
-    `ρn_rai`) receive no hyperdiffusion.
+    proportionally. Rain and rain number density (`ρq_rai`, `ρn_rai`), and the
+    one-moment snow (`ρq_sno`), receive no hyperdiffusion.
   - Every passive (non-microphysics) grid-mean tracer `Yₜ.c.ρχ`:
     `ν₄_scalar * ∇⋅(ρ ∇∇²χ)`.
   - For `PrognosticEDMFX`, `Yₜ.c.sgsʲs.:(j).q_tot` and the compensating
@@ -476,6 +438,18 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
     # per-species divergence form — the alternative flux distribution
     # implies advecting each species at ν₀·∇³q_t/q_t, which explodes in
     # dry regions. Rain, snow and n_rai do not hyperdiffuse.
+    #
+    # TODO: the ratio's denominator is `q_tot_eff`, so only the species that
+    # make up `q_tot_eff` can take a share of its flux. Under the two-moment
+    # scheme `ᶜdiffusing_water` leaves the sedimenting P3 ice out of
+    # `q_tot_eff`, yet `ρq_ice` is still given a share below, which lets the
+    # shares sum past one and hands the residual back to vapor with the wrong
+    # sign. Excluding `ρq_ice` here fixes that but leaves `ρn_ice`, `ρq_rim`
+    # and `ρb_rim` taking the passive ∇⁴ tendency while the mass they
+    # describe takes none. Which prognostics of the P3 ice family
+    # hyperdiffuse is a modeling decision, and the same species list appears
+    # in `vertical_diffusion_boundary_layer_tendency!` and the viscous
+    # sponge, so it has to be settled in one go.
     if MatrixFields.has_field(Y, @name(c.ρq_tot))
         (; ᶜ∇²q_tot_eff) = p.hyperdiff
         ᶜρ = Y.c.ρ
@@ -494,10 +468,9 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
         # takes its number density along, so `ρn_ice` keeps the passive ∇⁴
         # tendency of the fallthrough below.
         ᶜratio = p.scratch.ᶜtemp_scalar_2
-        ᶜρq_tot_eff =
-            p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                NonEquilibriumMicrophysics2M} ?
-            (@. lazy(Y.c.ρq_tot - Y.c.ρq_rai - Y.c.ρq_sno)) : (@. lazy(Y.c.ρq_tot))
+        # Same `q_tot_eff` the Laplacian above was taken of, in mass form:
+        # the ratio denominator has to be the quantity whose flux is split.
+        ᶜρq_tot_eff = ᶜdiffusing_water_mass(Y, p)
         for (ρq_name, ρn_names) in (
             (@name(c.ρq_lcl), (@name(c.ρn_lcl),)),
             (@name(c.ρq_icl), ()),
@@ -549,14 +522,7 @@ NVTX.@annotate function apply_tracer_hyperdiffusion_tendency!(Yₜ, Y, p, t)
             # SGS species distribution — same tendency-scaling scheme as
             # the grid mean above.
             ᶜratioⱼ = p.scratch.ᶜtemp_scalar_2
-            ᶜq_tot_effⱼ =
-                p.atmos.microphysics_model isa Union{NonEquilibriumMicrophysics1M,
-                    NonEquilibriumMicrophysics2M} ?
-                (@. lazy(
-                    Y.c.sgsʲs.:($$j).q_tot -
-                    Y.c.sgsʲs.:($$j).q_rai -
-                    Y.c.sgsʲs.:($$j).q_sno,
-                )) : (@. lazy(Y.c.sgsʲs.:($$j).q_tot))
+            ᶜq_tot_effⱼ = ᶜdiffusing_waterʲ(Y, p, j)
             for (χⱼ_name, nⱼ_names) in (
                 (@name(q_lcl), (@name(n_lcl),)),
                 (@name(q_icl), ()),

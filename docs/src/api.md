@@ -95,7 +95,6 @@ ClimaAtmos.DryModel
 ClimaAtmos.EquilibriumMicrophysics0M
 ClimaAtmos.NonEquilibriumMicrophysics1M
 ClimaAtmos.NonEquilibriumMicrophysics2M
-ClimaAtmos.NonEquilibriumMicrophysics2MP3
 ```
 
 Sedimentation and tracer positivity:

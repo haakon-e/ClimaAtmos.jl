@@ -23,8 +23,7 @@ Subtypes:
     0-moment sink (`"0M"`).
   - `NonEquilibriumMicrophysics1M`: 1-moment non-equilibrium cloud and
     precipitation (`"1M"`).
-  - `NonEquilibriumMicrophysics2M`: 2-moment warm-rain microphysics (`"2M"`).
-  - `NonEquilibriumMicrophysics2MP3`: 2-moment warm rain with P3 ice (`"2MP3"`).
+  - `NonEquilibriumMicrophysics2M`: 2-moment warm rain with P3 ice (`"2M"`).
 """
 abstract type AbstractMicrophysicsModel end
 
@@ -137,26 +136,16 @@ end
 """
     NonEquilibriumMicrophysics2M
 
-Two-moment warm-rain microphysics: prognostic mass and number concentrations.
-
-Cloud liquid and rain carry both mass and number, so the droplet size
-distribution responds to aerosol and dynamical forcing. There are no ice
-processes. Selected by `microphysics_model: "2M"`.
-"""
-struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
-
-"""
-    NonEquilibriumMicrophysics2MP3
-
 Two-moment warm rain combined with the P3 predicted-particle-properties ice scheme.
 
-Extends `NonEquilibriumMicrophysics2M` with the prognostic ice mass `ρq_ice`,
-ice number `ρn_ice`, rime mass `ρq_rim`, and rime volume `ρb_rim`. P3 is a
-single-category scheme: `ρq_ice` holds all frozen water, so the scheme carries
-no snow category and replaces the bulk `ρq_icl` of the other schemes rather
-than adding to it. Selected by `microphysics_model: "2MP3"`.
+Cloud liquid and rain carry both mass and number, so the droplet size
+distribution responds to aerosol and dynamical forcing. Ice is represented by
+the P3 quartet: the ice mass `ρq_ice`, the ice number `ρn_ice`, the rime mass
+`ρq_rim`, and the rime volume `ρb_rim`. P3 is a single-category scheme, so
+`ρq_ice` holds all frozen water and the scheme carries neither the bulk cloud
+ice `ρq_icl` nor a snow category. Selected by `microphysics_model: "2M"`.
 """
-struct NonEquilibriumMicrophysics2MP3 <: AbstractMicrophysicsModel end
+struct NonEquilibriumMicrophysics2M <: AbstractMicrophysicsModel end
 
 """
     NonEquilibriumMicrophysics
@@ -164,11 +153,8 @@ struct NonEquilibriumMicrophysics2MP3 <: AbstractMicrophysicsModel end
 Union of the microphysics models that carry prognostic condensate, i.e. all
 models for which cloud water is *not* diagnosed by saturation adjustment.
 """
-const NonEquilibriumMicrophysics = Union{
-    NonEquilibriumMicrophysics1M,
-    NonEquilibriumMicrophysics2M,
-    NonEquilibriumMicrophysics2MP3,
-}
+const NonEquilibriumMicrophysics =
+    Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
 
 """
     MoistMicrophysics
@@ -180,7 +166,6 @@ const MoistMicrophysics = Union{
     EquilibriumMicrophysics0M,
     NonEquilibriumMicrophysics1M,
     NonEquilibriumMicrophysics2M,
-    NonEquilibriumMicrophysics2MP3,
 }
 
 """
@@ -189,7 +174,7 @@ const MoistMicrophysics = Union{
 Strategy for keeping the microphysical tracers nonnegative.
 
 The constrained tracers are the condensate tracers carried by the microphysics
-model (`ρq_lcl`, `ρq_icl` or the P3 `ρq_ice`, `ρq_rai`, `ρq_sno`); `q_tot` is
+model (`ρq_lcl`, `ρq_icl` or `ρq_ice`, `ρq_rai`, `ρq_sno`); `q_tot` is
 included as well when the `qtot` type parameter is `true`.
 
 Subtypes:
@@ -2631,7 +2616,7 @@ The default AtmosModel provides:
 
 ## AtmosWater
 
-  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M(), NonEquilibriumMicrophysics2MP3()
+  - `microphysics_model`: DryModel(), EquilibriumMicrophysics0M(), NonEquilibriumMicrophysics1M(), NonEquilibriumMicrophysics2M()
   - `cloud_model`: GridScaleCloud(), QuadratureCloud()
   - `microphysics_tendency_timestepping`: Explicit(), Implicit()
   - `sgs_quadrature`: nothing or SGSQuadrature (subgrid-scale quadrature for microphysics tendencies)

@@ -226,18 +226,16 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
             ),
         )
     end
-    if microphysics_model isa
-       Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
-        (; ᶜwᵢ) = p.precomputed
+    # The cloud-ice and snow categories are one-moment only: the two-moment
+    # scheme holds all frozen water in the single P3 ice mass `ρq_ice`, which
+    # sediments with the P3 fall speeds in the block below.
+    if microphysics_model isa NonEquilibriumMicrophysics1M
+        (; ᶜwᵢ, ᶜwᵣ, ᶜwₛ) = p.precomputed
         @. Yₜ.c.ρq_icl -= ᶜprecipdivᵥ(
             ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
                 Geometry.WVector(-(ᶜwᵢ)) * specific(Y.c.ρq_icl, Y.c.ρ),
             ),
         )
-    end
-    if microphysics_model isa
-       NonEquilibriumMicrophysics1M
-        (; ᶜwᵣ, ᶜwₛ) = p.precomputed
         @. Yₜ.c.ρq_rai -= ᶜprecipdivᵥ(
             ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
                 Geometry.WVector(-(ᶜwᵣ)) * specific(Y.c.ρq_rai, Y.c.ρ),
@@ -251,7 +249,7 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
     end
     if microphysics_model isa
        NonEquilibriumMicrophysics2M
-        (; ᶜwₙₗ, ᶜwₙᵣ, ᶜwᵣ, ᶜwₛ) = p.precomputed
+        (; ᶜwₙₗ, ᶜwₙᵣ, ᶜwᵣ) = p.precomputed
         @. Yₜ.c.ρn_lcl -= ᶜprecipdivᵥ(
             ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
                 Geometry.WVector(-(ᶜwₙₗ)) * specific(Y.c.ρn_lcl, Y.c.ρ),
@@ -267,13 +265,7 @@ function implicit_vertical_advection_tendency!(Yₜ, Y, p, t)
                 Geometry.WVector(-(ᶜwᵣ)) * specific(Y.c.ρq_rai, Y.c.ρ),
             ),
         )
-        @. Yₜ.c.ρq_sno -= ᶜprecipdivᵥ(
-            ᶠinterp(Y.c.ρ * ᶜJ) / ᶠJ * ᶠright_bias(
-                Geometry.WVector(-(ᶜwₛ)) * specific(Y.c.ρq_sno, Y.c.ρ),
-            ),
-        )
-    end
-    if microphysics_model isa NonEquilibriumMicrophysics2MP3
+
         (; ρ, ρq_ice, ρn_ice, ρq_rim, ρb_rim) = Y.c
         ᶜwnᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwnᵢ))
         ᶜwᵢ = @. lazy(Geometry.WVector(p.precomputed.ᶜwᵢ))

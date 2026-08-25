@@ -14,7 +14,6 @@ Accepted values:
   - `"1M"`: `NonEquilibriumMicrophysics1M`, built from the config keys parsed by
     `get_microphysics_1m_options`.
   - `"2M"`: `NonEquilibriumMicrophysics2M`.
-  - `"2MP3"`: `NonEquilibriumMicrophysics2MP3`.
 
 Any other value raises an error. `params` is accepted for interface uniformity with the
 other model getters and is unused.
@@ -29,11 +28,9 @@ function get_microphysics_model(parsed_args, params = nothing)
         NonEquilibriumMicrophysics1M(; get_microphysics_1m_options(parsed_args)...)
     elseif model_name == "2M"
         NonEquilibriumMicrophysics2M()
-    elseif model_name == "2MP3"
-        NonEquilibriumMicrophysics2MP3()
     else
         error(
-            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", "2M", or "2MP3".""",
+            """Unknown microphysics_model `$model_name`. Expected: "dry", "0M", "1M", or "2M".""",
         )
     end
 end

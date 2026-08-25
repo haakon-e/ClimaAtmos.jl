@@ -168,7 +168,7 @@ function compute_∂T_∂θ!(dest, Y, p, thermo_params)
         ᶜq_liq = @. lazy(specific(Y.c.ρq_lcl, Y.c.ρ))
         # The cloud-ice mass is `ρq_ice` for P3 and `ρq_icl` otherwise.
         ᶜq_ice =
-            p.atmos.microphysics_model isa NonEquilibriumMicrophysics2MP3 ?
+            p.atmos.microphysics_model isa NonEquilibriumMicrophysics2M ?
             (@. lazy(specific(Y.c.ρq_ice, Y.c.ρ))) :
             (@. lazy(specific(Y.c.ρq_icl, Y.c.ρ)))
         ᶜq_tot = @. lazy(specific(Y.c.ρq_tot, Y.c.ρ))
@@ -900,11 +900,11 @@ _grid_mean_cloud_condensate(Y, p, microphysics_model) =
 
 Lazy grid-mean cloud-ice specific humidity of a non-equilibrium scheme, read
 from whichever ice mass the scheme carries: the bulk `ρq_icl` of the 1-moment
-and 2-moment schemes, or the single P3 ice mass `ρq_ice`.
+scheme, or the single P3 ice mass `ρq_ice` of the 2-moment scheme.
 """
 _grid_mean_cloud_ice(Y, ::NonEquilibriumMicrophysics) =
     @. lazy(max(0, specific(Y.c.ρq_icl, Y.c.ρ)))
-_grid_mean_cloud_ice(Y, ::NonEquilibriumMicrophysics2MP3) =
+_grid_mean_cloud_ice(Y, ::NonEquilibriumMicrophysics2M) =
     @. lazy(max(0, specific(Y.c.ρq_ice, Y.c.ρ)))
 NVTX.@annotate function set_cloud_fraction!(
     Y,
@@ -1093,10 +1093,18 @@ Environment cloud condensate `(ᶜq_lcl⁰, ᶜq_icl⁰)` for PrognosticEDMFX. W
 non-equilibrium microphysics, uses the environment cloud condensate only; the
 precomputed `ᶜq_liq⁰` / `ᶜq_ice⁰` include precipitation (`q_rai⁰` / `q_sno⁰`),
 which should not count as cloud.
+
+The ice is read from whichever ice mass the scheme carries, as in
+`_grid_mean_cloud_ice`: the bulk `q_icl` of the 1-moment scheme, or the
+single P3 ice mass `q_ice` of the 2-moment scheme.
 """
 _env_cloud_condensate(Y, p, ::NonEquilibriumMicrophysics) = (
     (@. lazy(max(0, $(ᶜspecific_env_value(@name(q_lcl), Y, p))))),
     (@. lazy(max(0, $(ᶜspecific_env_value(@name(q_icl), Y, p))))),
+)
+_env_cloud_condensate(Y, p, ::NonEquilibriumMicrophysics2M) = (
+    (@. lazy(max(0, $(ᶜspecific_env_value(@name(q_lcl), Y, p))))),
+    (@. lazy(max(0, $(ᶜspecific_env_value(@name(q_ice), Y, p))))),
 )
 _env_cloud_condensate(Y, p, microphysics_model) =
     (p.precomputed.ᶜq_liq⁰, p.precomputed.ᶜq_ice⁰)
@@ -1166,7 +1174,7 @@ precipitation (`q_raiʲ` / `q_snoʲ`), which should not count as cloud.
 """
 _updraft_cloud_condensate(Y, p, j, ::NonEquilibriumMicrophysics) =
     (Y.c.sgsʲs.:($j).q_lcl, Y.c.sgsʲs.:($j).q_icl)
-_updraft_cloud_condensate(Y, p, j, ::NonEquilibriumMicrophysics2MP3) =
+_updraft_cloud_condensate(Y, p, j, ::NonEquilibriumMicrophysics2M) =
     (Y.c.sgsʲs.:($j).q_lcl, Y.c.sgsʲs.:($j).q_ice)
 _updraft_cloud_condensate(Y, p, j, microphysics_model) =
     (p.precomputed.ᶜq_liqʲs.:($j), p.precomputed.ᶜq_iceʲs.:($j))

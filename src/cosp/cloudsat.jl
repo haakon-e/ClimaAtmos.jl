@@ -1,8 +1,5 @@
 import ClimaCore.Fields: @fused_direct
 
-struct NoOpCOSPSubcolumnConsumer end
-(::NoOpCOSPSubcolumnConsumer)(_, _) = nothing
-
 struct CloudSatSubcolumnConsumer{W, A, O, S}
     work::W
     atmosphere::A
@@ -126,15 +123,13 @@ function run_cosp_cloudsat!(Y, p, ::NonEquilibriumMicrophysics1M)
     return nothing
 end
 
-function run_cosp_cloudsat!(
-    Y,
-    p,
-    ::NonEquilibriumMicrophysics2M,
-)
-    # The subcolumn generator supports 2M, but CloudSat hydrometeor optics do
-    # not. Preserve the sampled-fraction workflow while returning explicit
-    # unsupported simulator outputs.
-    foreach_cosp_subcolumn(NoOpCOSPSubcolumnConsumer(), Y, p)
+function run_cosp_cloudsat!(Y, p, ::NonEquilibriumMicrophysics2M)
+    # The subcolumn generator supports 2M, but the CloudSat hydrometeor optics
+    # do not: they read a separate cloud ice and snow category, and P3 carries
+    # all frozen mass in one. Preserve the sampled-fraction workflow, which
+    # needs no hydrometeor sizes, and return explicitly empty simulator outputs
+    # rather than split one P3 category across two optics slots.
+    prepare_cosp_subcolumns!(Y, p)
     reset_cloudsat_statistics!(p.precomputed)
     return nothing
 end
@@ -224,7 +219,7 @@ end
 function set_cosp_large_scale_precipitation_flux!(
     Y,
     p,
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
+    ::NonEquilibriumMicrophysics1M,
 )
     (; ᶜwᵣ, ᶜwₛ) = p.precomputed
     (; ᶜlarge_scale_precipitation_flux) = p.scratch
@@ -236,17 +231,38 @@ function set_cosp_large_scale_precipitation_flux!(
     return nothing
 end
 
+function set_cosp_large_scale_precipitation_flux!(
+    Y,
+    p,
+    ::NonEquilibriumMicrophysics2M,
+)
+    (; ᶜwᵣ, ᶜwᵢ) = p.precomputed
+    (; ᶜlarge_scale_precipitation_flux) = p.scratch
+    FT = eltype(ᶜlarge_scale_precipitation_flux)
+
+    # P3 holds all frozen mass in `ρq_ice`, which sediments with `ᶜwᵢ`, so it is
+    # the whole frozen contribution and there is no snow term. This is the
+    # substitution `set_precipitation_surface_fluxes!` makes for this scheme.
+    @. ᶜlarge_scale_precipitation_flux =
+        max(FT(0), Y.c.ρq_rai * ᶜwᵣ + Y.c.ρq_ice * ᶜwᵢ)
+
+    return nothing
+end
+
 set_cosp_large_scale_precipitation_flux!(_, _, microphysics_model) =
     _check_cosp_microphysics(microphysics_model)
 
 """
     foreach_cosp_subcolumn(consume!, Y, p)
 
-For 1M microphysics, diagnose grid-mean hydrometeor sizes before preparing the
-sampled cloud and precipitation fractions. Then regenerate and stream one
-deterministic hydrometeor subcolumn at a time. `consume!` must use the lazy
-hydrometeor broadcasts immediately; they borrow working mask and scratch fields
-that are overwritten during subsequent iterations.
+Diagnose grid-mean hydrometeor sizes before preparing the sampled cloud and
+precipitation fractions. Then regenerate and stream one deterministic
+hydrometeor subcolumn at a time. `consume!` must use the lazy hydrometeor
+broadcasts immediately; they borrow working mask and scratch fields that are
+overwritten during subsequent iterations.
+
+The stream carries the separate cloud ice and snow categories that the CloudSat
+optics read, so it is available for `NonEquilibriumMicrophysics1M` only.
 """
 function foreach_cosp_subcolumn(consume!::F, Y, p) where {F}
     microphysics_model = p.atmos.microphysics_model
@@ -258,10 +274,7 @@ function foreach_cosp_subcolumn(
     consume!::F,
     Y,
     p,
-    microphysics_model::Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-    },
+    ::NonEquilibriumMicrophysics1M,
 ) where {F}
     ᶜq_lcl = p.scratch.ᶜtemp_scalar
     ᶜq_icl = p.scratch.ᶜtemp_scalar_2
@@ -278,14 +291,12 @@ function foreach_cosp_subcolumn(
     grid_mean_hydrometeors =
         (; q_lcl = ᶜq_lcl, q_icl = ᶜq_icl, q_rai = ᶜq_rai, q_sno = ᶜq_sno)
 
-    if microphysics_model isa NonEquilibriumMicrophysics1M
-        COSP.COSPCloudSatOptics.cloudsat_grid_mean_sizes!(
-            p.scratch.cloudsat_grid_mean_sizes,
-            grid_mean_hydrometeors,
-            Y.c.ρ,
-            CAP.microphysics_1m_params(p.params),
-        )
-    end
+    COSP.COSPCloudSatOptics.cloudsat_grid_mean_sizes!(
+        p.scratch.cloudsat_grid_mean_sizes,
+        grid_mean_hydrometeors,
+        Y.c.ρ,
+        CAP.microphysics_1m_params(p.params),
+    )
     prepare_cosp_subcolumns!(Y, p)
     return foreach_prepared_cosp_subcolumn!(consume!, grid_mean_hydrometeors, p)
 end
@@ -293,9 +304,19 @@ end
 foreach_cosp_subcolumn(::F, _, _, microphysics_model) where {F} =
     _check_cosp_microphysics(microphysics_model)
 
-_check_cosp_microphysics(
-    ::Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M},
-) = nothing
+_check_cosp_microphysics(::NonEquilibriumMicrophysics1M) = nothing
+
+function _check_cosp_microphysics(::NonEquilibriumMicrophysics2M)
+    throw(
+        ArgumentError(
+            "COSP hydrometeor subcolumns are unavailable for " *
+            "NonEquilibriumMicrophysics2M: the P3 size distribution is not " *
+            "wired into the CloudSat optics, which read a separate cloud ice " *
+            "and snow category, while P3 carries all frozen mass in one. Run " *
+            "the CloudSat simulator with NonEquilibriumMicrophysics1M.",
+        ),
+    )
+end
 
 function _check_cosp_microphysics(microphysics_model)
     throw(

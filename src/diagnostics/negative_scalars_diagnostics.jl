@@ -175,16 +175,12 @@ end
 # - model_accessor: expression to get the model from cache.atmos
 
 const MICROPHYSICS_MODELS =
-    Union{
-        NonEquilibriumMicrophysics1M,
-        NonEquilibriumMicrophysics2M,
-        NonEquilibriumMicrophysics2MP3,
-    }
-# The 1-moment and 2-moment schemes carry the bulk cloud-ice mass `ρq_icl`
-# beside a snow category; P3 carries the single ice mass `ρq_ice`, which holds
-# all frozen water and leaves the scheme with no snow.
-const BULK_ICE_MODELS =
     Union{NonEquilibriumMicrophysics1M, NonEquilibriumMicrophysics2M}
+# The 1-moment scheme carries the bulk cloud-ice mass `ρq_icl` beside a snow
+# category; the 2-moment scheme carries the single P3 ice mass `ρq_ice`, which
+# holds all frozen water and leaves the scheme with no snow. Only the 1-moment
+# scheme therefore backs `ρq_icl` and `ρq_sno`.
+const BULK_ICE_MODELS = NonEquilibriumMicrophysics1M
 const MOISTURE_MODELS = MoistMicrophysics
 
 const TRACER_DIAGNOSTICS = [
@@ -196,7 +192,7 @@ const TRACER_DIAGNOSTICS = [
     ),
     (
         "cli", "Cloud Ice",
-        [(:ρq_icl, BULK_ICE_MODELS), (:ρq_ice, NonEquilibriumMicrophysics2MP3)],
+        [(:ρq_icl, BULK_ICE_MODELS), (:ρq_ice, NonEquilibriumMicrophysics2M)],
         :microphysics_model,
     ),
     (
