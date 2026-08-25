@@ -61,8 +61,10 @@ and store them in `p.precomputed`; return `nothing`.
 The eddy viscosity is `νₜ = L² |S|` and the turbulent diffusivity is `D = νₜ / Pr_t`,
 where `Pr_t` is the turbulent Prandtl number at neutral stratification. For `axes = :UVW`
 a single isotropic mixing length `L = c_smag ∛(Δx Δy Δz) fb` is used; otherwise the
-horizontal length is `c_smag Δx` and the vertical length is `c_smag Δz fb`, with `fb` the
-Lilly stratification correction from `lilly_stratification_correction`.
+horizontal length is `c_smag Δx fb` and the vertical length is `c_smag Δz fb`. In both
+cases `fb` is the Lilly stratification correction from `lilly_stratification_correction`,
+so the mixing length is damped by stable stratification along every axis the closure acts
+on.
 
 Mutates the following fields of `p.precomputed`:
 
@@ -103,7 +105,7 @@ function set_smagorinsky_lilly_precomputed_quantities!(Y, p, model)
     if is_smagorinsky_UVW_coupled(model)
         ᶜL_h = ᶜL_v = @. lazy(c_smag * cbrt(Δx * Δy * ᶜΔz) * ᶜfb)
     else
-        ᶜL_h = @. lazy(c_smag * Δx)
+        ᶜL_h = @. lazy(c_smag * Δx * ᶜfb)
         ᶜL_v = @. lazy(c_smag * ᶜΔz * ᶜfb)
     end
 
