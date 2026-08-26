@@ -4,8 +4,12 @@
 [SST_mean]
 value = 300
 
+# Uniform SST, as RCE_small specifies. The mock-Walker profile is meaningful only where
+# `SST_wavelength` equals the domain length; at this box size a nonzero delta spans a
+# fraction of one wavelength about the cosine minimum and just lowers the surface by a
+# fraction of a kelvin below the sounding's own 300 K.
 [SST_delta]
-value = 1.25
+value = 0
 
 [SST_wavelength]
 value = 6e6
@@ -74,3 +78,25 @@ value = 50
 
 [precipitation_timescale]
 value = 600
+
+# Cloud condensation nuclei.
+#
+# RCEMIP-II (Wing et al. 2018, GMD 11, 793) asks schemes that specify CCN to set values
+# consistent with a cloud droplet number concentration of 1.0e8 per cubic meter. The
+# two-moment scheme carries droplet number prognostically, so what is set here is the SUPPLY
+# the activation source draws on, split nine to one between the accumulation and coarse modes
+# as the CloudMicrophysics default is. Above roughly 0.05 percent ambient supersaturation the
+# size selectivity is dormant and essentially all of it activates, so this is a statement
+# about the total.
+#
+# Set here rather than in the CloudMicrophysics defaults because it is a property of THIS
+# configuration and not of the scheme, and every other configuration chooses its own aerosol.
+# Neither name is a ClimaParams default, by design, so each override carries its own type.
+
+[prescribed_aerosol_accumulation_number]
+value = 9.0e7
+type = "float"
+
+[prescribed_aerosol_coarse_number]
+value = 1.0e7
+type = "float"

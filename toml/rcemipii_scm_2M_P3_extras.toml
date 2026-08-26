@@ -1,0 +1,24 @@
+# Extra parameter overrides for the RCEMIP-II box, beyond `rcemipii_box.toml`.
+#
+# The campaign's copy of this file explained itself as supplying parameters "absent from the
+# ClimaParams default set pinned in the run environment (ClimaParams v1.1.0)". That reason is
+# obsolete: both keys are in the ClimaParams this stack pins. The file is kept anyway, because
+# one of the two values is NOT the default and dropping the file would change the physics
+# silently.
+#
+#   EDMF_max_surface_area   0.1   matches the ClimaParams default; carried only so that the
+#                                 pair stays together and neither is read as deliberate by
+#                                 accident. Unused without an eddy-diffusivity mass-flux model.
+#   alpha_rayleigh_tracer   0.001 DOES NOT match the ClimaParams default, which is 0.0.
+#                                 Removing this file therefore turns Rayleigh tracer damping
+#                                 OFF, which is a change to the model rather than a tidy-up.
+#
+# Verified against `ClimaParams/src/parameters.toml` at the pinned commit, 2026-08-26.
+
+[EDMF_max_surface_area]
+value = 0.1
+type = "float"
+
+[alpha_rayleigh_tracer]
+value = 0.001
+type = "float"
