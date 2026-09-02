@@ -265,7 +265,8 @@ function diffusion_jacobian_blocks(Y, atmos, diffusion_flag)
         )...,
         (
             !isnothing(atmos.turbconv_model) ||
-            !disable_momentum_vertical_diffusion(atmos.vertical_diffusion) ?
+            !disable_momentum_vertical_diffusion(atmos.vertical_diffusion) ||
+            is_smagorinsky_vertical(atmos.smagorinsky_lilly) ?
             ((@name(c.uₕ), @name(c.uₕ)) => similar(Y.c, TridiagonalRow),) : ()
         )...,
     )
@@ -1088,7 +1089,8 @@ function update_diffusion_jacobian!(
     if (
         MatrixFields.has_field(Y, @name(c.ρtke)) ||
         !isnothing(p.atmos.turbconv_model) ||
-        !disable_momentum_vertical_diffusion(p.atmos.vertical_diffusion)
+        !disable_momentum_vertical_diffusion(p.atmos.vertical_diffusion) ||
+        is_smagorinsky_vertical(p.atmos.smagorinsky_lilly)
     )
         if turbconv_model isa AbstractEDMF
             (; ᶠK_u, ᶠK_entr) = p.precomputed
@@ -1251,12 +1253,16 @@ function update_diffusion_jacobian!(
 
     if (
         !isnothing(p.atmos.turbconv_model) ||
-        !disable_momentum_vertical_diffusion(p.atmos.vertical_diffusion)
+        !disable_momentum_vertical_diffusion(p.atmos.vertical_diffusion) ||
+        is_smagorinsky_vertical(p.atmos.smagorinsky_lilly)
     )
         ∂ᶜuₕ_err_∂ᶜuₕ = matrix[@name(c.uₕ), @name(c.uₕ)]
         @. ∂ᶜuₕ_err_∂ᶜuₕ =
             dtγ * DiagonalMatrixRow(1 / ᶜρ) ⋅ ᶜdiffusion_u_matrix - (I,)
     end
+
+    # No (f.u₃, f.u₃) block: `ᶜdiffusion_u_matrix` is center-to-center only.
+    # u₃ diffusion is still applied implicitly, without a Jacobian term.
     return nothing
 end
 
